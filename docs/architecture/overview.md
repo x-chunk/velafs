@@ -1,0 +1,127 @@
+# Architecture overview
+
+This doc describes the layers of the minimal read-only velafs, the abstractions
+between them and how a filesystem call flows to the Vela server.
+
+## Scope
+
+The first milestone is a read-only mount of one Vela server:
+
+- list directories, stat files, read file contents, read symlinks;
+- no writes: the filesystem is mounted with `ro`, so the kernel itself answers
+  `EROFS` for mkdir, write, unlink, rename and similar calls;
+- no caching of its own: freshness relies on short kernel attribute and entry
+  TTLs.
+
+Anything beyond that is out of scope for now and tracked in
+[../vision.md](../vision.md).
+
+## Layers
+
+```
+cmd/velafs            CLI: flags, env, mount lifecycle, signals
+      |
+internal/fusefs       go-fuse nodes, file handles, errno mapping
+      |  depends only on the Store interface
+internal/store        Store, Entry, sentinel errors
+      ^  implemented by
+internal/store/vela   adapter over go.xchunk.org/vela/client
+```
+
+Dependencies point down. `internal/fusefs` never imports Vela packages, and
+`internal/store` never imports go-fuse or Vela packages. The reasoning is in
+[ADR 0001](../decisions/0001-store-interface-and-go-fuse.md).
+
+### internal/store
+
+The boundary between the filesystem and the backend.
+
+- `Store` is the read-only backend contract:
+  - `Stat(ctx, path) (Entry, error)` returns one entry;
+  - `List(ctx, dir) ([]Entry, error)` returns the immediate children of a
+    directory, including subdirectories;
+  - `Open(ctx, path) (io.ReadCloser, error)` opens a file's content from the
+    start.
+- `Entry` describes a file, directory or symlink: path, name, kind (`File`,
+  `Dir`, `Symlink`), size, modification time, revision and, for a symlink, its
+  target (see Symlinks below).
+- Sentinel errors: `ErrNotExist`, `ErrPermission`, `ErrUnavailable`. Any other
+  error is treated as an I/O error. No Vela error type crosses this boundary.
+- Paths are slash-separated and relative to the store root, without a leading
+  slash; the root directory is `""`.
+- Implementations must be safe for concurrent use: the kernel issues calls in
+  parallel.
+
+### internal/store/vela
+
+The `Store` implementation over `go.xchunk.org/vela/client`.
+
+- `List` uses a non-recursive `ListAll` with the directory as prefix. `Dirs`
+  become `Dir` entries, `Objects` become `File` or `Symlink` entries.
+- `Stat` uses `Stat` for objects. Vela has no directory objects, so a path that
+  is not an object is checked as a directory prefix with a listing limited to
+  one entry. Directories get a synthetic modification time (the mount time)
+  and no revision.
+- Expired objects are shown: the authenticated API still serves them.
+- Error mapping by Vela error code: `not_found` to `ErrNotExist`;
+  `unauthorized` and `forbidden` to `ErrPermission`; `unavailable`,
+  `rate_limited` and transport errors to `ErrUnavailable`.
+
+### internal/fusefs
+
+The go-fuse v2 (`fs` package) node tree.
+
+- Directory node (the root is one): `Lookup` via `Store.Stat`, `Readdir` via
+  `Store.List`.
+- File node: `Getattr` from its entry, `Open` returns a streaming handle.
+- Symlink node: `Readlink` returns the target as a path relative to the
+  symlink's directory, so it resolves inside the mount point.
+- Attributes: owner is the user who mounted the filesystem; mode is `0444` for
+  files, `0555` for directories and `0777` for symlinks. Vela visibility does
+  not affect modes.
+- Attribute and entry TTLs default to about one second.
+- All store errors map to errno in one place: `ErrNotExist` to `ENOENT`,
+  `ErrPermission` to `EACCES`, `ErrUnavailable` and anything else to `EIO`.
+
+#### Streaming reads
+
+A file handle holds at most one open content stream and its current offset,
+guarded by a mutex because the kernel may issue reads concurrently.
+
+- A read at the current offset reads from the stream.
+- A read ahead of the current offset discards the gap.
+- A read behind the current offset closes the stream and reopens it from the
+  start, then discards up to the requested offset.
+
+This keeps memory flat and suits sequential readers such as `cat`, `cp` and
+media players. Random access is slow by design for this milestone.
+
+#### Symlinks
+
+Vela symlinks refer to a target object by ID; the API reports the target's
+current path and state.
+
+- When the target is live, `Readlink` returns the relative path to it.
+- Otherwise (trashed, gone, or outside the API key's prefix) the symlink is
+  shown as dangling: `Readlink` returns a relative path under the reserved
+  first segment `_vela/`, which no Vela object can use, so it never resolves.
+
+### cmd/velafs
+
+- `velafs mount --url <server> <mountpoint>`, built with cobra like the vela
+  CLI, so it can later become `vela mount`.
+- The API key comes from an environment variable, never from a flag, so it does
+  not show up in the process list or shell history.
+- Runs in the foreground and unmounts on SIGINT or SIGTERM.
+
+## Request flow
+
+`ls -l /mnt/vela/docs`:
+
+1. The kernel looks up `docs` in the root: `Lookup` calls `Store.Stat("docs")`.
+2. `readdir` calls `Store.List("docs")`; entries become child nodes.
+3. Per entry, `getattr` is answered from the entry, and the kernel caches the
+   attributes for the TTL.
+
+`cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
+`Store.Open("docs/a.txt")`, opened on the first read.
