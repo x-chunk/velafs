@@ -1,3 +1,16 @@
+## Project overview
+
+velafs mounts a [Vela](https://github.com/x-chunk/vela) file store as a local filesystem using FUSE. It is a Research Preview; the goal is to accept it into mainline Vela, likely as `vela mount`. The current milestone is a minimal read-only mount.
+
+Planned layout (no code yet):
+
+- `cmd/velafs`: the `velafs mount` command: flags, API key from the environment, mount lifecycle, signals.
+- `internal/store`: the `Store` interface (`Stat`, `List`, `Open`), `Entry` and sentinel errors. Imports neither go-fuse nor Vela packages.
+- `internal/store/vela`: the `Store` implementation over `go.xchunk.org/vela/client`.
+- `internal/fusefs`: go-fuse v2 nodes, streaming file handles and errno mapping. Depends only on `internal/store`.
+
+Read [docs/architecture/overview.md](docs/architecture/overview.md) before changing the structure, and [docs/vision.md](docs/vision.md) for what is deliberately left for later.
+
 ## Code comments and documentation
 
 - Write all code comments in American English, in plain but technical language.
