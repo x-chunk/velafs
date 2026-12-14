@@ -31,6 +31,8 @@ Use these top-level folders in `docs/` and put each doc in the one that fits. In
 - `guides/`: how to do a task: run, build, deploy, debug, migrate.
 - `reference/`: exact facts to look up: APIs, events, schemas, config keys, environment variables.
 
+Exception: `docs/vision.md` lives directly in `docs/`, next to the index. It collects likely next steps beyond the current milestone; it is not committed work.
+
 ## Commits
 
 - Make every change as atomic commits: one logical change per commit.
