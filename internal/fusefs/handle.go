@@ -1,0 +1,119 @@
+package fusefs
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"sync"
+	"syscall"
+
+	"github.com/hanwen/go-fuse/v2/fs"
+	"github.com/hanwen/go-fuse/v2/fuse"
+
+	"go.xchunk.org/velafs/internal/store"
+)
+
+// handle serves reads of one open file from a single sequential content
+// stream. Reads ahead of the stream discard the gap; reads behind it reopen
+// the stream from the start. Random access is therefore slow, which is an
+// accepted trade-off for the read-only milestone.
+//
+// The kernel may issue reads on one handle concurrently, so all state is
+// guarded by mu and reads are served one at a time.
+type handle struct {
+	s    store.Store
+	path string
+
+	mu     sync.Mutex
+	stream *store.Content // nil until the first read or after a failure
+	offset int64          // position of stream
+	first  *store.Content // version seen by the first open; nil before it
+}
+
+var (
+	_ fs.FileReader   = (*handle)(nil)
+	_ fs.FileReleaser = (*handle)(nil)
+)
+
+// newHandle returns a handle for the file at path. The content is opened
+// lazily on the first read, so an open that is never read costs nothing.
+func newHandle(s store.Store, path string) *handle {
+	return &handle{s: s, path: path}
+}
+
+// Read implements fs.FileReader.
+func (h *handle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.stream != nil && off < h.offset {
+		h.closeStream()
+	}
+	if h.stream == nil {
+		if errno := h.open(); errno != 0 {
+			return nil, errno
+		}
+	}
+	if off > h.offset {
+		n, err := io.CopyN(io.Discard, h.stream, off-h.offset)
+		h.offset += n
+		if errors.Is(err, io.EOF) {
+			return fuse.ReadResultData(nil), 0
+		}
+		if err != nil {
+			return nil, h.fail(err)
+		}
+	}
+	n, err := io.ReadFull(h.stream, dest)
+	h.offset += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, h.fail(err)
+	}
+	return fuse.ReadResultData(dest[:n]), 0
+}
+
+// open opens the stream from the start and checks that it serves the same
+// version as the first open: splicing two versions of a file into one read
+// would silently corrupt data. Callers hold mu.
+func (h *handle) open() syscall.Errno {
+	// The stream outlives the read request that opens it, so it must not be
+	// bound to that request's context.
+	c, err := h.s.Open(context.Background(), h.path)
+	if err != nil {
+		return toErrno(err)
+	}
+	if h.first == nil {
+		h.first = &c
+	} else if !h.first.SameVersion(c) {
+		c.Close()
+		log.Printf("velafs: %s changed on the server while open; failing the read", h.path)
+		return syscall.EIO
+	}
+	h.stream, h.offset = &c, 0
+	return 0
+}
+
+// fail drops a broken stream so the next read reopens it, and returns the
+// errno for err. Callers hold mu.
+func (h *handle) fail(err error) syscall.Errno {
+	log.Printf("velafs: read %s: %v", h.path, err)
+	h.closeStream()
+	return toErrno(err)
+}
+
+// closeStream closes the current stream, if any. Callers hold mu.
+func (h *handle) closeStream() {
+	if h.stream != nil {
+		h.stream.Close()
+		h.stream = nil
+	}
+}
+
+// Release implements fs.FileReleaser.
+func (h *handle) Release(context.Context) syscall.Errno {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closeStream()
+	return 0
+}
