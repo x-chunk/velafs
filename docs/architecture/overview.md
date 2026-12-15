@@ -102,6 +102,10 @@ guarded by a mutex because the kernel may issue reads concurrently.
   change under a handle at any time, through an upload or a v0.11 text edit,
   and splicing two versions into one read would silently corrupt data.
 
+- A stream that ends before its announced size, or with a dropped connection,
+  fails the read with `EIO`. Reporting it as a short read would make the
+  kernel shrink the file and let `cp` succeed with truncated data.
+
 This keeps memory flat and suits sequential readers such as `cat`, `cp` and
 media players. Random access is slow by design for this milestone.
 
