@@ -10,9 +10,19 @@ velafs mount [--url URL] [--debug] <mountpoint>
 ```
 
 `<mountpoint>` must be an existing directory. velafs runs in the foreground
-and unmounts on SIGINT (Ctrl+C) or SIGTERM. If the mount point is busy at
-that moment, unmounting fails; close what uses it or run
-`fusermount3 -u -z <mountpoint>`.
+and unmounts on SIGINT (Ctrl+C) or SIGTERM:
+
+- If the mount point is busy (a shell or an open file inside it), the unmount
+  fails and velafs keeps serving, printing a hint. Close what uses it and
+  press Ctrl+C again, or run `fusermount3 -u -z <mountpoint>`.
+- A second signal while an unmount is still in progress (for example, stuck
+  on a stalled server) exits at once. The mount may be left behind; clear it
+  with `fusermount3 -u -z <mountpoint>`.
+- An unmount from outside (`fusermount3 -u`) ends velafs normally.
+
+Requests to the server time out after 10 s to connect or finish TLS and 30 s
+to start answering. A download that has started is not limited in time; a
+read stalled on it is aborted by interrupting the reader (Ctrl+C on `cat`).
 
 Before mounting, velafs checks that the server answers, so a wrong URL or an
 unreachable server fails at startup instead of as I/O errors later.

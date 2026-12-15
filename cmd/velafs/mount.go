@@ -43,8 +43,7 @@ show up in the process list or shell history.`,
 }
 
 // runMount validates the configuration, checks the server, mounts it at dir
-// and blocks until a signal arrives or the filesystem is unmounted
-// externally.
+// and serves it until it is unmounted; see serve.
 func runMount(ctx context.Context, dir, url, key string, debug bool) error {
 	if url == "" {
 		return errors.New("--url or VELA_URL is required")
@@ -55,7 +54,7 @@ func runMount(ctx context.Context, dir, url, key string, debug bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	c, err := client.New(url, key, client.WithUserAgent(userAgent))
+	c, err := client.New(url, key, client.WithUserAgent(userAgent), client.WithHTTPClient(newHTTPClient()))
 	if err != nil {
 		return err
 	}
@@ -65,6 +64,12 @@ func runMount(ctx context.Context, dir, url, key string, debug bool) error {
 		return fmt.Errorf("check server %s: %w", url, err)
 	}
 
+	// Catch signals before mounting, so an early Ctrl+C cannot kill the
+	// process with the mount left behind.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sig)
+
 	srv, err := fusefs.Mount(dir, vela.New(c, time.Now()), fusefs.Options{
 		UID:   uint32(os.Getuid()),
 		GID:   uint32(os.Getgid()),
@@ -73,24 +78,5 @@ func runMount(ctx context.Context, dir, url, key string, debug bool) error {
 	if err != nil {
 		return fmt.Errorf("mount %s: %w", dir, err)
 	}
-
-	sig, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	done := make(chan struct{})
-	go func() {
-		srv.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// Unmounted from outside, for example with fusermount3 -u.
-		return nil
-	case <-sig.Done():
-	}
-	if err := srv.Unmount(); err != nil {
-		return fmt.Errorf("unmount %s: %w (if it is busy, close what uses it or run fusermount3 -u -z %s)", dir, err, dir)
-	}
-	<-done
-	return nil
+	return serve(sig, srv, dir, os.Stderr)
 }
