@@ -40,8 +40,9 @@ The boundary between the filesystem and the backend.
   - `Stat(ctx, path) (Entry, error)` returns one entry;
   - `List(ctx, dir) ([]Entry, error)` returns the immediate children of a
     directory, including subdirectories;
-  - `Open(ctx, path) (io.ReadCloser, error)` opens a file's content from the
-    start.
+  - `Open(ctx, path) (Content, error)` opens a file's content from the start.
+    `Content` is the stream plus the version it serves: SHA-256 when the
+    backend knows it, and size.
 - `Entry` describes a file, directory or symlink: path, name, kind (`File`,
   `Dir`, `Symlink`), size, modification time, revision and, for a symlink, its
   target (see Symlinks below).
@@ -54,7 +55,7 @@ The boundary between the filesystem and the backend.
 
 ### internal/store/vela
 
-The `Store` implementation over `go.xchunk.org/vela/client`.
+The `Store` implementation over `go.xchunk.org/vela/client`, Vela v0.11.0.
 
 - `List` uses a non-recursive `ListAll` with the directory as prefix. `Dirs`
   become `Dir` entries, `Objects` become `File` or `Symlink` entries.
@@ -92,6 +93,11 @@ guarded by a mutex because the kernel may issue reads concurrently.
 - A read ahead of the current offset discards the gap.
 - A read behind the current offset closes the stream and reopens it from the
   start, then discards up to the requested offset.
+- On reopen, the new stream's version must match the first one: SHA-256 when
+  both are known (Vela reports it in the `ETag` in direct mode, not behind
+  nginx), size otherwise. On mismatch the read fails with `EIO`. A file can
+  change under a handle at any time, through an upload or a v0.11 text edit,
+  and splicing two versions into one read would silently corrupt data.
 
 This keeps memory flat and suits sequential readers such as `cat`, `cp` and
 media players. Random access is slow by design for this milestone.
