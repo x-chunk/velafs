@@ -1,0 +1,48 @@
+package fusefs
+
+import (
+	"time"
+
+	"github.com/hanwen/go-fuse/v2/fs"
+	"github.com/hanwen/go-fuse/v2/fuse"
+
+	"go.xchunk.org/velafs/internal/store"
+)
+
+// cacheTTL is how long the kernel caches attributes and directory entries.
+// It is short because velafs has no invalidation: changes on the server
+// become visible within about this delay.
+const cacheTTL = time.Second
+
+// Options configures a mount.
+type Options struct {
+	// UID and GID own every file, usually the mounting user's.
+	UID, GID uint32
+	// Debug logs every FUSE request and reply.
+	Debug bool
+}
+
+// Mount mounts s read-only at dir and starts serving it. The caller must
+// call Unmount on the returned server, and may call Wait to block until the
+// filesystem is unmounted, including by fusermount3 -u.
+//
+// It returns an error when the mount itself fails, for example because dir
+// does not exist or FUSE is not available.
+func Mount(dir string, s store.Store, o Options) (*fuse.Server, error) {
+	f := &fsys{s: s, o: o}
+	root := &dirNode{node{fs: f, e: store.Entry{Kind: store.KindDir}}}
+	ttl := cacheTTL
+	return fs.Mount(dir, root, &fs.Options{
+		MountOptions: fuse.MountOptions{
+			// The kernel itself answers EROFS for every write.
+			Options: []string{"ro"},
+			FsName:  "velafs",
+			Name:    "velafs",
+			Debug:   o.Debug,
+		},
+		EntryTimeout: &ttl,
+		AttrTimeout:  &ttl,
+		UID:          o.UID,
+		GID:          o.GID,
+	})
+}
