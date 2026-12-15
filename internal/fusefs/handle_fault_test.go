@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"go.xchunk.org/velafs/internal/store"
 )
@@ -64,5 +65,66 @@ func TestHandleShortStreamIsEIO(t *testing.T) {
 	defer h.Release(context.Background())
 	if _, errno := tryRead(h, 0, 10); errno != syscall.EIO {
 		t.Fatalf("read of a short stream errno = %v, want EIO", errno)
+	}
+}
+
+// stallReader blocks until ctx is done, like the body of a server that
+// stopped sending.
+type stallReader struct{ ctx context.Context }
+
+func (s stallReader) Read([]byte) (int, error) {
+	<-s.ctx.Done()
+	return 0, s.ctx.Err()
+}
+
+func stallStore() *faultStore {
+	return &faultStore{size: 10, newStream: func(ctx context.Context) io.Reader { return stallReader{ctx} }}
+}
+
+// readAsync starts a read and returns a channel with its errno.
+func readAsync(ctx context.Context, h *handle) <-chan syscall.Errno {
+	ch := make(chan syscall.Errno, 1)
+	go func() {
+		_, errno := h.Read(ctx, make([]byte, 4), 0)
+		ch <- errno
+	}()
+	return ch
+}
+
+func TestHandleInterruptAbortsStalledRead(t *testing.T) {
+	h := newHandle(stallStore(), "f")
+	defer h.Release(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := readAsync(ctx, h)
+	time.Sleep(20 * time.Millisecond)
+	cancel() // the kernel interrupts the request, e.g. Ctrl+C on cat
+	select {
+	case errno := <-ch:
+		if errno != syscall.EINTR {
+			t.Fatalf("interrupted read errno = %v, want EINTR", errno)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("interrupted read still blocked")
+	}
+}
+
+func TestHandleReleaseAbortsStalledRead(t *testing.T) {
+	h := newHandle(stallStore(), "f")
+	ch := readAsync(context.Background(), h)
+	time.Sleep(20 * time.Millisecond)
+	released := make(chan struct{})
+	go func() {
+		h.Release(context.Background())
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Release blocked behind a stalled read")
+	}
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("read still blocked after Release")
 	}
 }

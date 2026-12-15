@@ -109,6 +109,11 @@ guarded by a mutex because the kernel may issue reads concurrently.
   fails the read with `EIO`. Reporting it as a short read would make the
   kernel shrink the file and let `cp` succeed with truncated data.
 
+A read blocked on a stalled server is aborted when the kernel interrupts it
+(for example Ctrl+C on `cat`), returning `EINTR`, or when the file is closed.
+Each stream has its own context for this, because the stream outlives the
+read request that opened it.
+
 The mount sets go-fuse's `SyncRead`, so the kernel sends one READ per handle
 at a time, in offset order. Otherwise readahead READs arrive concurrently and
 out of order, and each late one would reopen the stream from the start.

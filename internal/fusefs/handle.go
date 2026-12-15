@@ -21,10 +21,16 @@ import (
 // accepted trade-off for the read-only milestone.
 //
 // The kernel may issue reads on one handle concurrently, so all state is
-// guarded by mu and reads are served one at a time.
+// guarded by mu and reads are served one at a time. The stream's context is
+// separate (cmu) so that an interrupt or Release can abort a read that is
+// blocked on a stalled server while it holds mu.
 type handle struct {
 	s    store.Store
 	path string
+
+	cmu      sync.Mutex
+	cancel   context.CancelFunc // cancels the current stream's context
+	released bool
 
 	mu     sync.Mutex
 	stream *store.Content // nil until the first read or after a failure
@@ -43,10 +49,28 @@ func newHandle(s store.Store, path string) *handle {
 	return &handle{s: s, path: path}
 }
 
-// Read implements fs.FileReader.
-func (h *handle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+// Read implements fs.FileReader. When ctx is canceled, which go-fuse does
+// when the kernel interrupts the request, a blocked stream read is aborted
+// and Read returns EINTR.
+func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, syscall.EINTR
+	}
+	stop := context.AfterFunc(ctx, h.abort)
+	res, errno := h.read(dest, off)
+	if !stop() {
+		// The request was interrupted; whatever the stream returned, it was
+		// aborted and is unusable.
+		h.closeStream()
+		return nil, syscall.EINTR
+	}
+	return res, errno
+}
+
+// read serves one read. Callers hold mu.
+func (h *handle) read(dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 
 	if h.stream != nil && off < h.offset {
 		h.closeStream()
@@ -114,8 +138,17 @@ func (h *handle) fill(dest []byte) (int, error) {
 // would silently corrupt data. Callers hold mu.
 func (h *handle) open() syscall.Errno {
 	// The stream outlives the read request that opens it, so it must not be
-	// bound to that request's context.
-	c, err := h.s.Open(context.Background(), h.path)
+	// bound to that request's context; it gets its own, which abort cancels.
+	h.cmu.Lock()
+	if h.released {
+		h.cmu.Unlock()
+		return syscall.EBADF
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	h.cmu.Unlock()
+
+	c, err := h.s.Open(ctx, h.path)
 	if err != nil {
 		return toErrno(err)
 	}
@@ -146,8 +179,23 @@ func (h *handle) closeStream() {
 	}
 }
 
-// Release implements fs.FileReleaser.
+// abort cancels the current stream's context, which unblocks a read waiting
+// on it. It does not take mu, so it works while a read holds it.
+func (h *handle) abort() {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	if h.cancel != nil {
+		h.cancel()
+	}
+}
+
+// Release implements fs.FileReleaser. It aborts a read in progress first so
+// that closing a file never waits on a stalled server.
 func (h *handle) Release(context.Context) syscall.Errno {
+	h.cmu.Lock()
+	h.released = true
+	h.cmu.Unlock()
+	h.abort()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closeStream()
