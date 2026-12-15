@@ -235,3 +235,26 @@ func TestStatForbiddenEverywhere(t *testing.T) {
 		t.Fatalf("Stat(other) error = %v, want ErrPermission", err)
 	}
 }
+
+func TestOpenWithoutDigestReportsRevision(t *testing.T) {
+	// Behind nginx the ETag is nginx's own, so Open takes the revision from
+	// a stat to tell same-size versions apart.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"6560f-5"`)
+		io.WriteString(w, "hello")
+	})
+	mux.HandleFunc("GET "+api.RouteObject+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, api.Object{Path: "a.txt", Name: "a.txt", Kind: api.KindFile, Size: 5, Revision: 7})
+	})
+	s, _ := newTestStore(t, mux)
+
+	c, err := s.Open(context.Background(), "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.SHA256 != "" || c.Revision != 7 {
+		t.Fatalf("Open = sha %q, revision %d; want no digest, revision 7", c.SHA256, c.Revision)
+	}
+}

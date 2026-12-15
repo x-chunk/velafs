@@ -42,7 +42,7 @@ The boundary between the filesystem and the backend.
     directory, including subdirectories;
   - `Open(ctx, path) (Content, error)` opens a file's content from the start.
     `Content` is the stream plus the version it serves: SHA-256 when the
-    backend knows it, and size.
+    backend knows it, otherwise the entry revision, and size.
 - `Entry` describes a file, directory or symlink: path, name, kind (`File`,
   `Dir`, `Symlink`), size, modification time, revision and, for a symlink, its
   target (see Symlinks below).
@@ -98,7 +98,10 @@ guarded by a mutex because the kernel may issue reads concurrently.
   start, then discards up to the requested offset.
 - On reopen, the new stream's version must match the first one: SHA-256 when
   both are known (Vela reports it in the `ETag` in direct mode, not behind
-  nginx), size otherwise. On mismatch the read fails with `EIO`. A file can
+  nginx), otherwise revision and size. Behind nginx the adapter stats the
+  object right after the download starts to learn the revision; a change
+  landing between those two requests goes unnoticed. With nothing better than
+  unknown sizes, versions never match. On mismatch the read fails with `EIO`. A file can
   change under a handle at any time, through an upload or a v0.11 text edit,
   and splicing two versions into one read would silently corrupt data.
 

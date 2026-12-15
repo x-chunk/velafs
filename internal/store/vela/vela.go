@@ -107,14 +107,25 @@ func (s *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 	return out, nil
 }
 
-// Open implements store.Store. SHA256 is empty when the server delivers
-// content through nginx, which replaces Vela's ETag.
+// Open implements store.Store. Behind nginx the ETag is nginx's own and
+// carries no digest, so Open stats the object after the download starts and
+// reports its revision instead. A change that lands between the two requests
+// goes unnoticed; the window is one round trip.
 func (s *Store) Open(ctx context.Context, p string) (store.Content, error) {
 	body, info, err := s.c.Download(ctx, p)
 	if err != nil {
 		return store.Content{}, mapErr(err)
 	}
-	return store.Content{ReadCloser: body, SHA256: info.SHA256, Size: info.Size}, nil
+	c := store.Content{ReadCloser: body, SHA256: info.SHA256, Size: info.Size}
+	if c.SHA256 == "" {
+		o, err := s.c.Stat(ctx, p)
+		if err != nil {
+			body.Close()
+			return store.Content{}, mapErr(err)
+		}
+		c.Revision = o.Revision
+	}
+	return c, nil
 }
 
 // mapErr wraps err in the store sentinel that matches it. Context errors

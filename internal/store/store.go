@@ -58,16 +58,26 @@ type Content struct {
 	SHA256 string
 	// Size is the content length in bytes, or -1 when unknown.
 	Size int64
+	// Revision is the entry revision the stream belongs to, or zero when the
+	// backend reports a digest instead or cannot tell.
+	Revision int64
 }
 
 // SameVersion reports whether c and o serve the same content version. It
-// compares digests when both are known and falls back to sizes otherwise,
-// which can miss a change that keeps the size.
+// compares digests when both are known, then revisions, then sizes. A size
+// comparison misses a change that keeps the size, and unknown sizes never
+// match, so callers fail safe when nothing better is available.
 func (c Content) SameVersion(o Content) bool {
-	if c.SHA256 != "" && o.SHA256 != "" {
+	switch {
+	case c.SHA256 != "" && o.SHA256 != "":
 		return c.SHA256 == o.SHA256
+	case c.Revision != 0 && o.Revision != 0:
+		return c.Revision == o.Revision && c.Size == o.Size
+	case c.Size < 0 || o.Size < 0:
+		return false
+	default:
+		return c.Size == o.Size
 	}
-	return c.Size == o.Size
 }
 
 // Store is a read-only view of a backend. Implementations must be safe for

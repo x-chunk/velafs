@@ -27,3 +27,21 @@ func TestSameVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestSameVersionWithoutDigest(t *testing.T) {
+	// Behind nginx there is no digest; a same-size change must still be
+	// detected through the revision, and unknown sizes prove nothing.
+	tests := []struct {
+		a, b Content
+		want bool
+	}{
+		{Content{Size: 3, Revision: 1}, Content{Size: 3, Revision: 2}, false},
+		{Content{Size: 3, Revision: 2}, Content{Size: 3, Revision: 2}, true},
+		{Content{Size: -1}, Content{Size: -1}, false},
+	}
+	for _, tt := range tests {
+		if got := tt.a.SameVersion(tt.b); got != tt.want {
+			t.Errorf("%+v.SameVersion(%+v) = %v, want %v", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
