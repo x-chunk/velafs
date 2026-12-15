@@ -203,3 +203,35 @@ func TestOpenMissing(t *testing.T) {
 		t.Fatalf("Open error = %v, want ErrNotExist", err)
 	}
 }
+
+func TestStatDirAboveKeyPrefix(t *testing.T) {
+	// A key limited to "docs/" may not stat "docs" (outside "docs/"), but
+	// may list it, as the root listing already shows the directory.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+api.RouteObject+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, api.CodeForbidden)
+	})
+	mux.HandleFunc("GET "+api.RouteObject, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, api.Listing{Prefix: "docs/", Dirs: []string{}, Objects: []api.Object{{Path: "docs/a.txt", Name: "a.txt"}}})
+	})
+	s, _ := newTestStore(t, mux)
+
+	e, err := s.Stat(context.Background(), "docs")
+	if err != nil || e.Kind != store.KindDir {
+		t.Fatalf("Stat(docs) = %+v, %v; want a directory", e, err)
+	}
+}
+
+func TestStatForbiddenEverywhere(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+api.RouteObject+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, api.CodeForbidden)
+	})
+	mux.HandleFunc("GET "+api.RouteObject, func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, api.CodeForbidden)
+	})
+	s, _ := newTestStore(t, mux)
+	if _, err := s.Stat(context.Background(), "other"); !errors.Is(err, store.ErrPermission) {
+		t.Fatalf("Stat(other) error = %v, want ErrPermission", err)
+	}
+}

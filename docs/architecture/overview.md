@@ -61,7 +61,8 @@ The `Store` implementation over `go.xchunk.org/vela/client`, Vela v0.11.0.
   become `Dir` entries, `Objects` become `File` or `Symlink` entries.
 - `Stat` uses `Stat` for objects. Vela has no directory objects, so a path that
   is not an object is checked as a directory prefix with a listing limited to
-  one entry. Directories get a synthetic modification time (the mount time)
+  one entry. The same fallback applies when the stat is `forbidden`: a key
+  limited to `docs/` may list `docs` but not stat it. Directories get a synthetic modification time (the mount time)
   and no revision.
 - Expired objects are shown: the authenticated API still serves them.
 - Error mapping by Vela error code: `not_found` to `ErrNotExist`;

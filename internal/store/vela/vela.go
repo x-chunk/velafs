@@ -61,8 +61,9 @@ func objectEntry(o api.Object) store.Entry {
 	return e
 }
 
-// Stat implements store.Store. A path that is not an object is checked as a
-// directory prefix, which costs a second request.
+// Stat implements store.Store. A path that is not an object, or that the key
+// may not stat, is checked as a directory prefix, which costs a second
+// request.
 func (s *Store) Stat(ctx context.Context, p string) (store.Entry, error) {
 	if p == "" {
 		return s.dirEntry(""), nil
@@ -71,7 +72,11 @@ func (s *Store) Stat(ctx context.Context, p string) (store.Entry, error) {
 	if err == nil {
 		return objectEntry(*o), nil
 	}
-	if !api.IsCode(err, api.CodeNotFound) {
+	// A key limited to "docs/" may not stat "docs" itself, which lies
+	// outside its prefix, yet may list it: the directories above a key's
+	// prefix only exist as listings. Fall back to the prefix check for
+	// forbidden as well as not_found.
+	if !api.IsCode(err, api.CodeNotFound, api.CodeForbidden) {
 		return store.Entry{}, mapErr(err)
 	}
 	l, err := s.c.List(ctx, client.ListOptions{Prefix: prefix(p), Limit: 1})
