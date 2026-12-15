@@ -74,7 +74,9 @@ The go-fuse v2 (`fs` package) node tree.
 
 - Directory node (the root is one): `Lookup` via `Store.Stat`, `Readdir` via
   `Store.List`.
-- File node: `Getattr` from its entry, `Open` returns a streaming handle.
+- Every node answers `Getattr` with a fresh `Store.Stat`, so attributes
+  follow server changes once the kernel's attribute cache expires.
+- File node: `Open` returns a streaming handle.
 - Symlink node: `Readlink` returns the target as a path relative to the
   symlink's directory, so it resolves inside the mount point.
 - Attributes: owner is the user who mounted the filesystem; mode is `0444` for
@@ -125,9 +127,11 @@ current path and state.
 `ls -l /mnt/vela/docs`:
 
 1. The kernel looks up `docs` in the root: `Lookup` calls `Store.Stat("docs")`.
-2. `readdir` calls `Store.List("docs")`; entries become child nodes.
-3. Per entry, `getattr` is answered from the entry, and the kernel caches the
-   attributes for the TTL.
+2. `readdir` calls `Store.List("docs")` and returns names and types.
+3. Per entry, `Lookup` calls `Store.Stat` and returns its attributes, which the
+   kernel caches for the TTL. A `getattr` after the TTL calls `Store.Stat`
+   again. A large directory therefore costs one request per entry; answering
+   lookups from the parent's listing is in [../vision.md](../vision.md).
 
 `cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
 `Store.Open("docs/a.txt")`, opened on the first read.
