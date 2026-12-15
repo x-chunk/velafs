@@ -106,6 +106,10 @@ guarded by a mutex because the kernel may issue reads concurrently.
   fails the read with `EIO`. Reporting it as a short read would make the
   kernel shrink the file and let `cp` succeed with truncated data.
 
+The mount sets go-fuse's `SyncRead`, so the kernel sends one READ per handle
+at a time, in offset order. Otherwise readahead READs arrive concurrently and
+out of order, and each late one would reopen the stream from the start.
+
 This keeps memory flat and suits sequential readers such as `cat`, `cp` and
 media players. Random access is slow by design for this milestone.
 

@@ -39,6 +39,11 @@ func Mount(dir string, s store.Store, o Options) (*fuse.Server, error) {
 			FsName:  "velafs",
 			Name:    "velafs",
 			Debug:   o.Debug,
+			// Without this the kernel issues readahead READs concurrently
+			// and go-fuse serves them out of order. The streaming handle
+			// would treat each late one as a backward seek and reopen the
+			// stream from the start, which is quadratic on large files.
+			SyncRead: true,
 		},
 		EntryTimeout: &ttl,
 		AttrTimeout:  &ttl,
