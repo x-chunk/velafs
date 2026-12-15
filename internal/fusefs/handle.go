@@ -3,6 +3,7 @@ package fusefs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"sync"
@@ -58,19 +59,54 @@ func (h *handle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResul
 	if off > h.offset {
 		n, err := io.CopyN(io.Discard, h.stream, off-h.offset)
 		h.offset += n
-		if errors.Is(err, io.EOF) {
+		if err == io.EOF {
+			if err := h.checkEOF(); err != nil {
+				return nil, h.fail(err)
+			}
 			return fuse.ReadResultData(nil), 0
 		}
 		if err != nil {
 			return nil, h.fail(err)
 		}
 	}
-	n, err := io.ReadFull(h.stream, dest)
-	h.offset += int64(n)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+	n, err := h.fill(dest)
+	if err != nil {
 		return nil, h.fail(err)
 	}
 	return fuse.ReadResultData(dest[:n]), 0
+}
+
+// errTruncated reports a stream that ended before its announced size.
+var errTruncated = errors.New("content stream ended before its announced size")
+
+// checkEOF returns errTruncated when the stream ended before its announced
+// size. Callers hold mu.
+func (h *handle) checkEOF() error {
+	if size := h.stream.Size; size >= 0 && h.offset != size {
+		return fmt.Errorf("%w: got %d of %d bytes", errTruncated, h.offset, size)
+	}
+	return nil
+}
+
+// fill reads into dest until it is full or the stream ends. Only a clean
+// io.EOF at the announced size is the end of the file: io.ErrUnexpectedEOF
+// from an HTTP body means the connection dropped, and returning it as a
+// short read would make the kernel shrink the file and tools like cp
+// succeed with truncated data. Callers hold mu.
+func (h *handle) fill(dest []byte) (int, error) {
+	n := 0
+	for n < len(dest) {
+		m, err := h.stream.Read(dest[n:])
+		n += m
+		h.offset += int64(m)
+		if err == io.EOF {
+			return n, h.checkEOF()
+		}
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // open opens the stream from the start and checks that it serves the same
