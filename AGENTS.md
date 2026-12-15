@@ -2,7 +2,7 @@
 
 velafs mounts a [Vela](https://github.com/x-chunk/vela) file store as a local filesystem using FUSE. It is a Research Preview; the goal is to accept it into mainline Vela, likely as `vela mount`. The current milestone is a minimal read-only mount.
 
-Planned layout (no code yet):
+Layout:
 
 - `cmd/velafs`: the `velafs mount` command: flags, API key from the environment, mount lifecycle, signals.
 - `internal/store`: the `Store` interface (`Stat`, `List`, `Open`), `Entry` and sentinel errors. Imports neither go-fuse nor Vela packages.
