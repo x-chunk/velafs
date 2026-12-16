@@ -59,8 +59,10 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	case http.StatusRequestedRangeNotSatisfiable:
 		res.Body.Close()
 		_, size, err := parseContentRange(res.Header.Get("Content-Range"))
-		if err != nil {
-			size = -1
+		if err != nil || size < 0 {
+			// 416 alone proves the file ends at or before off; reporting off
+			// keeps the stream recognizable as being at the end.
+			size = off
 		}
 		return http.NoBody, etag, size, nil
 	default:

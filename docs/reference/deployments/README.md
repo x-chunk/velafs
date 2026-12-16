@@ -27,7 +27,10 @@ or HTTP/1.1, proxies, timeouts) matters in every mode: see
 
 - velafs asks for content with `Range: bytes=off-` (none at offset 0). All
   modes serve single ranges; a server that ignores the range is handled by
-  discarding bytes, an offset past the end gives an empty read.
+  discarding bytes. A read at or past the end is empty; the `416` Vela sends
+  for it carries no `ETag`, so velafs skips the version check for an empty
+  stream (it cannot mix versions) and does not take it as the handle's first
+  version.
 - A reopened stream must report the same version as the first one, else the
   read fails with `EIO`. A missing ETag makes every reopen fail with `EIO`.
 - Each open and each reopen is one content request and pays the time to

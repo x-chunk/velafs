@@ -18,6 +18,9 @@ type offsetStore struct {
 	mu          sync.Mutex
 	offs        []int64
 	hideVersion bool
+	// hideVersionAtEOF mimics Vela's 416 for an offset at or past the end,
+	// which carries no ETag.
+	hideVersionAtEOF bool
 }
 
 func (o *offsetStore) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
@@ -25,7 +28,7 @@ func (o *offsetStore) OpenAt(ctx context.Context, p string, off int64) (store.Co
 	o.offs = append(o.offs, off)
 	o.mu.Unlock()
 	c, err := o.Store.OpenAt(ctx, p, off)
-	if o.hideVersion {
+	if o.hideVersion || (o.hideVersionAtEOF && off >= c.Size) {
 		c.Version = ""
 	}
 	return c, err
@@ -117,5 +120,37 @@ func TestHandleReadPastEnd(t *testing.T) {
 	got, errno := tryRead(h, 10, 4)
 	if errno != 0 || got != "" {
 		t.Fatalf("read at EOF = %q, errno %v; want empty, 0", got, errno)
+	}
+}
+
+func TestHandleReadFarPastEnd(t *testing.T) {
+	// Direct I/O does not clamp reads to the file size; pread past the end
+	// is legal and must read nothing.
+	h, _ := newOffsetHandle(t, "0123456789")
+	got, errno := tryRead(h, 20, 4)
+	if errno != 0 || got != "" {
+		t.Fatalf("fresh read at 20 of 10 bytes = %q, errno %v; want empty, 0", got, errno)
+	}
+}
+
+func TestHandleJumpToEOFWithoutVersion(t *testing.T) {
+	data := pattern(2 << 20)
+	h, os := newOffsetHandle(t, data)
+	os.hideVersionAtEOF = true
+	readAt(t, h, 0, 3)
+	got, errno := tryRead(h, int64(len(data)), 4)
+	if errno != 0 || got != "" {
+		t.Fatalf("read at EOF after a large jump = %q, errno %v; want empty, 0", got, errno)
+	}
+}
+
+func TestHandleFirstReadAtEOFDoesNotPoison(t *testing.T) {
+	h, os := newOffsetHandle(t, "0123456789")
+	os.hideVersionAtEOF = true
+	if got, errno := tryRead(h, 10, 4); errno != 0 || got != "" {
+		t.Fatalf("first read at EOF = %q, errno %v; want empty, 0", got, errno)
+	}
+	if got := readAt(t, h, 0, 3); got != "012" {
+		t.Fatalf("read at 0 after EOF read = %q, want 012", got)
 	}
 }

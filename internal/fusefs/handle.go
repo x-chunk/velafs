@@ -84,6 +84,11 @@ func (h *handle) read(dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 			return nil, errno
 		}
 	}
+	if size := h.stream.Size; size >= 0 && off >= size {
+		// pread at or past the end is legal, and direct I/O does not clamp
+		// it to the file size.
+		return fuse.ReadResultData(nil), 0
+	}
 	if off > h.offset {
 		n, err := io.CopyN(io.Discard, h.stream, off-h.offset)
 		h.offset += n
@@ -158,6 +163,12 @@ func (h *handle) open(off int64) syscall.Errno {
 	c, err := h.s.OpenAt(ctx, h.path, off)
 	if err != nil {
 		return toErrno(err)
+	}
+	if c.Size >= 0 && off >= c.Size {
+		// An empty stream cannot splice versions, and Vela's 416 for an
+		// offset past the end carries no ETag. Neither check nor record it.
+		h.stream, h.offset = &c, off
+		return 0
 	}
 	if h.first == nil {
 		h.first = &c

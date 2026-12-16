@@ -119,3 +119,16 @@ func TestDownloadRangeRedirectDropsKey(t *testing.T) {
 		t.Fatalf("got %q, version %q", got, c.Version)
 	}
 }
+
+func TestDownloadRangePastEndWithoutContentRange(t *testing.T) {
+	// A 416 proves the file ends at or before off even without a size, so
+	// the stream must still read as being at the end.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+	})
+	s, _ := newTestStore(t, mux)
+	if got, c := readAll(t, s, "a.txt", 7); got != "" || c.Size < 0 || c.Size > 7 {
+		t.Fatalf("got %q, size %d; want empty with a size at most 7", got, c.Size)
+	}
+}
