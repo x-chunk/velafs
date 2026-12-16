@@ -31,6 +31,11 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	}
 	req.Header.Set("Authorization", "Bearer "+s.key)
 	req.Header.Set("User-Agent", s.userAgent)
+	// Without this Go asks for gzip whenever no Range is sent. A gzipping
+	// proxy then makes the ETag weak and the length unknown, so a later
+	// Range reopen, which is never gzipped, would not match the first
+	// version. Byte offsets also only make sense in the identity encoding.
+	req.Header.Set("Accept-Encoding", "identity")
 	if off > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 	}

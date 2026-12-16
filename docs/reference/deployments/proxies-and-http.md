@@ -41,6 +41,16 @@ body is aborted by interrupting the reader or closing the file.
 - File managers issue many requests at once. If the server rate-limits them,
   the listing cache (`--cache-ttl`) is what keeps the request count down.
 
+## Compression
+
+velafs asks for content with `Accept-Encoding: identity`. A proxy that gzips
+responses (nginx `gzip on` with matching `gzip_types`) would otherwise turn
+Vela's ETag into a weak `W/"..."` and drop the length on whole-file requests,
+while range requests stay uncompressed, so the two versions of one file
+would never match and reopens would fail with `EIO`. A proxy that compresses
+even when asked for `identity` breaks byte offsets and must not do so for
+the content route.
+
 ## Headers that must survive the proxy
 
 - `ETag` on content responses: velafs's reopen check depends on it. Without

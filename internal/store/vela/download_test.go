@@ -132,3 +132,20 @@ func TestDownloadRangePastEndWithoutContentRange(t *testing.T) {
 		t.Fatalf("got %q, size %d; want empty with a size at most 7", got, c.Size)
 	}
 }
+
+func TestDownloadRangeAsksForIdentityEncoding(t *testing.T) {
+	// With gzip, nginx turns the ETag weak and drops the length; a later
+	// Range reopen (never gzipped) would then never match the first version.
+	for _, off := range []int64{0, 2} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Header.Get("Accept-Encoding"); got != "identity" {
+				t.Errorf("off %d: Accept-Encoding = %q, want identity", off, got)
+			}
+			w.Header().Set("Content-Length", "5")
+			io.WriteString(w, "hello")
+		})
+		s, _ := newTestStore(t, mux)
+		readAll(t, s, "a.txt", off)
+	}
+}
