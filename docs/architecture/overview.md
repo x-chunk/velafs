@@ -125,16 +125,17 @@ The go-fuse v2 (`fs` package) node tree.
 A file handle holds at most one open content stream and its current offset,
 guarded by a mutex because the kernel may issue reads concurrently.
 
+- The stream is opened lazily at the first read's offset (`OpenAt`), so
+  reading only the end of a file never downloads its start.
 - A read at the current offset reads from the stream.
-- A read ahead of the current offset discards the gap.
-- A read behind the current offset closes the stream and reopens it from the
-  start, then discards up to the requested offset.
+- A read up to 1 MiB ahead discards the gap; a read further ahead, or any read
+  behind, closes the stream and reopens it at the requested offset. See
+  [ADR 0003](../decisions/0003-range-reads.md) for why this threshold.
 - On reopen, the new stream's version must match the first one. Unknown
   versions never match, so a reopen without a version fails safe. On
-  mismatch the read fails with `EIO`. A file can
-  change under a handle at any time, through an upload or a v0.11 text edit,
-  and splicing two versions into one read would silently corrupt data.
-
+  mismatch the read fails with `EIO`. A file can change under a handle at any
+  time, through an upload or a v0.11 text edit, and splicing two versions
+  into one read would silently corrupt data.
 - A stream that ends before its announced size, or with a dropped connection,
   fails the read with `EIO`. Reporting it as a short read would make the
   kernel shrink the file and let `cp` succeed with truncated data.
@@ -153,11 +154,12 @@ executing files from the mount: go-fuse 2.12 cannot request
 `FUSE_DIRECT_IO_ALLOW_MMAP`.
 
 The mount sets go-fuse's `SyncRead`, so the kernel sends one READ per handle
-at a time, in offset order. Otherwise readahead READs arrive concurrently and
-out of order, and each late one would reopen the stream from the start.
+at a time, in offset order. Otherwise READs of one handle could arrive
+concurrently and out of order, and each late one would reopen the stream.
 
 This keeps memory flat and suits sequential readers such as `cat`, `cp` and
-media players. Random access is slow by design for this milestone.
+media players. Each reopen costs one request and the backend's time to first
+byte, so heavy random access is still slow.
 
 #### Symlinks
 

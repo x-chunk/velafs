@@ -16,9 +16,8 @@ import (
 )
 
 // handle serves reads of one open file from a single sequential content
-// stream. Reads ahead of the stream discard the gap; reads behind it reopen
-// the stream from the start. Random access is therefore slow, which is an
-// accepted trade-off for the read-only milestone.
+// stream. A read up to maxSkip ahead of the stream discards the gap; a read
+// behind it, or further ahead, reopens the stream at the requested offset.
 //
 // The kernel may issue reads on one handle concurrently, so all state is
 // guarded by mu and reads are served one at a time. The stream's context is
@@ -37,6 +36,12 @@ type handle struct {
 	offset int64          // position of stream
 	first  *store.Content // version seen by the first open; nil before it
 }
+
+// maxSkip is the largest forward gap a read discards from the open stream
+// instead of reopening at the new offset. Every reopen pays the backend's
+// time to first byte (100 ms or more on R2), which is worth about a
+// megabyte of transfer.
+const maxSkip = 1 << 20
 
 var (
 	_ fs.FileReader   = (*handle)(nil)
@@ -71,12 +76,11 @@ func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadRes
 
 // read serves one read. Callers hold mu.
 func (h *handle) read(dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-
-	if h.stream != nil && off < h.offset {
+	if h.stream != nil && (off < h.offset || off-h.offset > maxSkip) {
 		h.closeStream()
 	}
 	if h.stream == nil {
-		if errno := h.open(); errno != 0 {
+		if errno := h.open(off); errno != 0 {
 			return nil, errno
 		}
 	}
@@ -133,10 +137,10 @@ func (h *handle) fill(dest []byte) (int, error) {
 	return n, nil
 }
 
-// open opens the stream from the start and checks that it serves the same
+// open opens the stream at off and checks that it serves the same
 // version as the first open: splicing two versions of a file into one read
 // would silently corrupt data. Callers hold mu.
-func (h *handle) open() syscall.Errno {
+func (h *handle) open(off int64) syscall.Errno {
 	// The stream outlives the read request that opens it, so it must not be
 	// bound to that request's context; it gets its own, which abort cancels.
 	h.cmu.Lock()
@@ -144,11 +148,14 @@ func (h *handle) open() syscall.Errno {
 		h.cmu.Unlock()
 		return syscall.EBADF
 	}
+	if h.cancel != nil {
+		h.cancel() // release the previous stream's context
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.cmu.Unlock()
 
-	c, err := h.s.OpenAt(ctx, h.path, 0)
+	c, err := h.s.OpenAt(ctx, h.path, off)
 	if err != nil {
 		return toErrno(err)
 	}
@@ -159,7 +166,7 @@ func (h *handle) open() syscall.Errno {
 		log.Printf("velafs: %s changed on the server while open; failing the read", h.path)
 		return syscall.EIO
 	}
-	h.stream, h.offset = &c, 0
+	h.stream, h.offset = &c, off
 	return 0
 }
 
