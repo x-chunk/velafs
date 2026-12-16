@@ -36,8 +36,8 @@ func cacheTTLs(ttl time.Duration) (listing, kernel time.Duration) {
 
 // newStore builds the store chain for a mount: the Vela adapter, wrapped in
 // the listing cache unless ttl is zero.
-func newStore(c *client.Client, ttl time.Duration, mountTime time.Time) store.Store {
-	var s store.Store = vela.New(c, mountTime)
+func newStore(cfg vela.Config, ttl time.Duration) store.Store {
+	var s store.Store = vela.New(cfg)
 	if ttl > 0 {
 		s = cache.New(s, ttl)
 	}
@@ -85,7 +85,8 @@ func runMount(ctx context.Context, dir, url, key string, debug bool, cacheTTL ti
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	c, err := client.New(url, key, client.WithUserAgent(userAgent), client.WithHTTPClient(newHTTPClient()))
+	hc := newHTTPClient()
+	c, err := client.New(url, key, client.WithUserAgent(userAgent), client.WithHTTPClient(hc))
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,9 @@ func runMount(ctx context.Context, dir, url, key string, debug bool, cacheTTL ti
 	defer signal.Stop(sig)
 
 	listingTTL, kernelTTL := cacheTTLs(cacheTTL)
-	srv, err := fusefs.Mount(dir, newStore(c, listingTTL, time.Now()), fusefs.Options{
+	srv, err := fusefs.Mount(dir, newStore(vela.Config{
+		Client: c, BaseURL: url, Key: key, UserAgent: userAgent, HTTP: hc, MountTime: time.Now(),
+	}, listingTTL), fusefs.Options{
 		UID:      uint32(os.Getuid()),
 		GID:      uint32(os.Getgid()),
 		Debug:    debug,

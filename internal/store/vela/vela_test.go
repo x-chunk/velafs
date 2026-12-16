@@ -27,7 +27,7 @@ func newTestStore(t *testing.T, mux *http.ServeMux) (*Store, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(c, mountTime), srv
+	return New(Config{Client: c, BaseURL: srv.URL, Key: "test", UserAgent: "velafs/test", HTTP: &http.Client{}, MountTime: mountTime}), srv
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -188,7 +188,7 @@ func TestOpenReportsVersion(t *testing.T) {
 	}
 	defer c.Close()
 	b, err := io.ReadAll(c)
-	if err != nil || string(b) != "hello" || c.Version != "sha256:abc" || c.Size != 5 {
+	if err != nil || string(b) != "hello" || c.Version != `"sha256:abc"` || c.Size != 5 {
 		t.Fatalf("OpenAt = %q, version %q, size %d, %v", b, c.Version, c.Size, err)
 	}
 }

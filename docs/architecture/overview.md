@@ -85,6 +85,15 @@ The `Store` implementation over `go.xchunk.org/vela/client`, Vela v0.11.0.
   limited to `docs/` may list `docs` but not stat it. Directories get a synthetic modification time (the mount time)
   and no revision.
 - Expired objects are shown: the authenticated API still serves them.
+- `OpenAt` does not use `vela/client`, which has no ranged download in
+  v0.11. One function, `downloadRange`, sends `GET` to the content route with
+  `Range: bytes=off-`, the API key and the user agent; it reports the raw
+  `ETag` as the version and the total size from `Content-Range`. It handles a
+  server that ignores `Range` (200: discard `off` bytes) and an offset past
+  the end (416: empty stream). Its HTTP client strips `Authorization` and
+  `Referer` on redirects, as `vela/client` does, because Vela may redirect
+  content to R2. It is shaped like a future `client.Client` method and should
+  move there in mainline Vela.
 - Error mapping by Vela error code: `not_found` to `ErrNotExist`;
   `unauthorized` and `forbidden` to `ErrPermission`; `unavailable`,
   `rate_limited` and transport errors to `ErrUnavailable`.

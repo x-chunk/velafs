@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -18,16 +18,48 @@ import (
 )
 
 // Store is a read-only store.Store backed by a Vela server. It is safe for
-// concurrent use as long as the underlying client is.
+// concurrent use as long as the underlying clients are.
 type Store struct {
 	c         *client.Client
+	base      string
+	key       string
+	userAgent string
+	hc        *http.Client
 	mountTime time.Time
 }
 
-// New returns a Store that reads through c. Vela has no directory objects,
-// so every directory reports mountTime as its modification time.
-func New(c *client.Client, mountTime time.Time) *Store {
-	return &Store{c: c, mountTime: mountTime}
+// Config configures a Store.
+type Config struct {
+	// Client serves metadata requests.
+	Client *client.Client
+	// BaseURL, Key and UserAgent are what Client was created with. Content
+	// ranges are fetched without Client (see downloadRange), so they are
+	// needed again.
+	BaseURL, Key, UserAgent string
+	// HTTP sends content requests. New copies it; the caller's client is not
+	// modified.
+	HTTP *http.Client
+	// MountTime is the modification time of every directory: Vela has no
+	// directory objects.
+	MountTime time.Time
+}
+
+// New returns a Store for cfg. Its content requests never forward the API
+// key on a redirect, since Vela may redirect content to R2 or another host.
+func New(cfg Config) *Store {
+	hc := *cfg.HTTP
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		req.Header.Del("Authorization")
+		req.Header.Del("Referer")
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &Store{
+		c: cfg.Client, base: strings.TrimRight(cfg.BaseURL, "/"), key: cfg.Key,
+		userAgent: cfg.UserAgent, hc: &hc, mountTime: cfg.MountTime,
+	}
 }
 
 var _ store.Store = (*Store)(nil)
@@ -108,22 +140,15 @@ func (s *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 	return out, nil
 }
 
-// OpenAt implements store.Store. vela/client cannot request a range yet, so
-// it downloads from the start and discards off bytes.
+// OpenAt implements store.Store. Version is the raw ETag of the response:
+// Vela's SHA-256 validator, or the ETag of whatever serves the bytes after a
+// redirect.
 func (s *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
-	body, info, err := s.c.Download(ctx, p)
+	body, etag, size, err := s.downloadRange(ctx, p, off)
 	if err != nil {
 		return store.Content{}, mapErr(err)
 	}
-	c := store.Content{ReadCloser: body, Size: info.Size}
-	if info.SHA256 != "" {
-		c.Version = "sha256:" + info.SHA256
-	}
-	if _, err := io.CopyN(io.Discard, body, off); err != nil && err != io.EOF {
-		body.Close()
-		return store.Content{}, mapErr(err)
-	}
-	return c, nil
+	return store.Content{ReadCloser: body, Version: etag, Size: size}, nil
 }
 
 // mapErr wraps err in the store sentinel that matches it. Context errors

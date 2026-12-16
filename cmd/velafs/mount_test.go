@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -65,10 +66,11 @@ func TestNewStoreBypassesCacheAtZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := newStore(c, 0, time.Now()).(*vela.Store); !ok {
+	cfg := vela.Config{Client: c, BaseURL: "http://127.0.0.1:1", Key: "k", HTTP: &http.Client{}, MountTime: time.Now()}
+	if _, ok := newStore(cfg, 0).(*vela.Store); !ok {
 		t.Error("newStore with ttl 0 is not the bare Vela store")
 	}
-	if _, ok := newStore(c, 5*time.Second, time.Now()).(*cache.Store); !ok {
+	if _, ok := newStore(cfg, 5*time.Second).(*cache.Store); !ok {
 		t.Error("newStore with ttl 5s is not the cache")
 	}
 }
