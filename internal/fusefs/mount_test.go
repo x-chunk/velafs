@@ -32,9 +32,16 @@ func TestLinkTarget(t *testing.T) {
 	}
 }
 
-// mountMem mounts s in a temporary directory and unmounts it on cleanup. It
+// mountMem mounts s without kernel caching in a temporary directory and unmounts it on cleanup. It
 // skips the test where FUSE is not available.
 func mountMem(t *testing.T, s store.Store) string {
+	t.Helper()
+	return mountMemWith(t, s, Options{})
+}
+
+// mountMemWith is mountMem with options; UID and GID are always the
+// caller's.
+func mountMemWith(t *testing.T, s store.Store, o Options) string {
 	t.Helper()
 	if _, err := os.Stat("/dev/fuse"); err != nil {
 		t.Skip("FUSE not available: /dev/fuse missing")
@@ -43,7 +50,8 @@ func mountMem(t *testing.T, s store.Store) string {
 		t.Skip("FUSE not available: fusermount3 missing")
 	}
 	dir := t.TempDir()
-	srv, err := Mount(dir, s, Options{UID: uint32(os.Getuid()), GID: uint32(os.Getgid())})
+	o.UID, o.GID = uint32(os.Getuid()), uint32(os.Getgid())
+	srv, err := Mount(dir, s, o)
 	if err != nil {
 		t.Fatalf("Mount: %v", err)
 	}

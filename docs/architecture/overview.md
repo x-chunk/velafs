@@ -101,7 +101,9 @@ The go-fuse v2 (`fs` package) node tree.
 - Attributes: owner is the user who mounted the filesystem; mode is `0444` for
   files, `0555` for directories and `0777` for symlinks. Vela visibility does
   not affect modes.
-- Attribute and entry TTLs default to about one second.
+- The kernel caches attributes, entries and missing names for the cache TTL
+  (`--cache-ttl`, default 5 s; `0` disables all caching, including the
+  listing cache).
 - All store errors map to errno in one place: `ErrNotExist` to `ENOENT`,
   `ErrPermission` to `EACCES`, `ErrUnavailable` and anything else to `EIO`.
 

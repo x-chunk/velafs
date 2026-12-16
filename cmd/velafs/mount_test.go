@@ -4,6 +4,12 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
+
+	"go.xchunk.org/vela/client"
+
+	"go.xchunk.org/velafs/internal/store/cache"
+	"go.xchunk.org/velafs/internal/store/vela"
 )
 
 // execMount executes "velafs mount" with args and returns its error.
@@ -37,5 +43,32 @@ func TestMountRequiresKey(t *testing.T) {
 func TestMountRequiresMountpoint(t *testing.T) {
 	if err := execMount(t); err == nil {
 		t.Fatal("mount without a mountpoint succeeded")
+	}
+}
+
+func TestCacheTTLFlag(t *testing.T) {
+	ttl, err := newMountCmd().Flags().GetDuration("cache-ttl")
+	if err != nil || ttl != 5*time.Second {
+		t.Fatalf("default --cache-ttl = %v, %v; want 5s", ttl, err)
+	}
+
+	t.Setenv("VELA_URL", "http://127.0.0.1:1")
+	t.Setenv("VELA_KEY", "k")
+	err = execMount(t, "--cache-ttl", "-1s", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "--cache-ttl must not be negative") {
+		t.Fatalf("error = %v, want negative --cache-ttl rejected", err)
+	}
+}
+
+func TestNewStoreBypassesCacheAtZero(t *testing.T) {
+	c, err := client.New("http://127.0.0.1:1", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := newStore(c, 0, time.Now()).(*vela.Store); !ok {
+		t.Error("newStore with ttl 0 is not the bare Vela store")
+	}
+	if _, ok := newStore(c, 5*time.Second, time.Now()).(*cache.Store); !ok {
+		t.Error("newStore with ttl 5s is not the cache")
 	}
 }
