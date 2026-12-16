@@ -37,7 +37,7 @@ func TestDownloadRangePartial(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer test" {
 			t.Errorf("Authorization = %q", got)
 		}
-		w.Header().Set("ETag", `"sha256:abc"`)
+		w.Header().Set("ETag", `"sha256:`+testSHA+`"`)
 		w.Header().Set("Content-Range", "bytes 2-4/5")
 		w.WriteHeader(http.StatusPartialContent)
 		io.WriteString(w, "llo")
@@ -45,8 +45,8 @@ func TestDownloadRangePartial(t *testing.T) {
 	s, _ := newTestStore(t, mux)
 
 	got, c := readAll(t, s, "a.txt", 2)
-	if got != "llo" || c.Version != `"sha256:abc"` || c.Size != 5 {
-		t.Fatalf("got %q, version %q, size %d; want llo, \"sha256:abc\", 5", got, c.Version, c.Size)
+	if got != "llo" || c.Version != "sha256:"+testSHA || c.Size != 5 {
+		t.Fatalf("got %q, version %q, size %d; want llo, sha256:<hex>, 5", got, c.Version, c.Size)
 	}
 }
 
@@ -147,5 +147,24 @@ func TestDownloadRangeAsksForIdentityEncoding(t *testing.T) {
 		})
 		s, _ := newTestStore(t, mux)
 		readAll(t, s, "a.txt", off)
+	}
+}
+
+func TestDownloadRangeNormalizesSHAETag(t *testing.T) {
+	for _, tc := range []struct{ etag, want string }{
+		{`"sha256:` + testSHA + `"`, "sha256:" + testSHA},
+		{`"r2etag"`, `"r2etag"`},
+		{`"sha256:short"`, `"sha256:short"`},
+		{`W/"sha256:` + testSHA + `"`, `W/"sha256:` + testSHA + `"`},
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("ETag", tc.etag)
+			io.WriteString(w, "hello")
+		})
+		s, _ := newTestStore(t, mux)
+		if _, c := readAll(t, s, "a.txt", 0); c.Version != tc.want {
+			t.Errorf("ETag %s: Version = %q, want %q", tc.etag, c.Version, tc.want)
+		}
 	}
 }

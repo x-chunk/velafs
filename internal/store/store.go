@@ -42,6 +42,10 @@ type Entry struct {
 	// Revision increases whenever the entry's content or metadata changes;
 	// zero when the backend does not track it.
 	Revision int64
+	// Digest identifies the content of a file, such as "sha256:<hex>". It is
+	// opaque, comparable with Content.Version, and "" when unknown or not a
+	// file.
+	Digest string
 	// Target is the store path a live symlink refers to; "" otherwise.
 	Target string
 	// Dangling is true for a symlink whose target is not reachable: trashed,

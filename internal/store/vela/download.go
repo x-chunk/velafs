@@ -13,7 +13,7 @@ import (
 )
 
 // downloadRange fetches the content of p from byte off with a Range request
-// to the Vela content route. It returns the body, the raw ETag, and the
+// to the Vela content route. It returns the body, the ETag (see normalizeETag), and the
 // total size of the file (-1 if unknown).
 //
 // vela/client v0.11 has no ranged download, so this builds the request by
@@ -43,7 +43,7 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	if err != nil {
 		return nil, "", 0, err
 	}
-	etag := res.Header.Get("ETag")
+	etag := normalizeETag(res.Header.Get("ETag"))
 
 	switch res.StatusCode {
 	case http.StatusPartialContent:
@@ -139,4 +139,34 @@ func codeForStatus(status int) api.ErrorCode {
 	default:
 		return api.CodeInternal
 	}
+}
+
+// normalizeETag turns Vela's strong content ETag, "sha256:<hex>" in quotes,
+// into the unquoted form used by store.Entry.Digest, so a stream can be
+// compared with a cached copy of the same content. Any other ETag, weak ones
+// included, is returned unchanged.
+func normalizeETag(etag string) string {
+	inner, ok := strings.CutPrefix(etag, `"sha256:`)
+	if !ok {
+		return etag
+	}
+	hex, ok := strings.CutSuffix(inner, `"`)
+	if !ok || !isSHA256Hex(hex) {
+		return etag
+	}
+	return "sha256:" + hex
+}
+
+// isSHA256Hex reports whether s is a SHA-256 digest in lowercase hex, the
+// form Vela uses.
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

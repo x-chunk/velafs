@@ -25,6 +25,17 @@ func TestMemStatList(t *testing.T) {
 	if e, err := m.Stat(ctx, "docs/a.txt"); err != nil || e.Kind != store.KindFile || e.Size != 2 {
 		t.Fatalf("Stat(docs/a.txt) = %+v, %v; want a 2-byte file", e, err)
 	}
+	if e, _ := m.Stat(ctx, "docs/a.txt"); e.Digest != "sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
+		t.Fatalf("Stat(docs/a.txt).Digest = %q, want sha256 of \"hi\"", e.Digest)
+	}
+	c, err := m.OpenAt(ctx, "docs/a.txt", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if e, _ := m.Stat(ctx, "docs/a.txt"); c.Version != e.Digest {
+		t.Fatalf("OpenAt Version %q != Stat Digest %q", c.Version, e.Digest)
+	}
 	if _, err := m.Stat(ctx, "nope"); !errors.Is(err, store.ErrNotExist) {
 		t.Fatalf("Stat(nope) error = %v, want ErrNotExist", err)
 	}

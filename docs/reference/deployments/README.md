@@ -31,6 +31,8 @@ or HTTP/1.1, proxies, timeouts) matters in every mode: see
   for it carries no `ETag`, so velafs skips the version check for an empty
   stream (it cannot mix versions) and does not take it as the handle's first
   version.
+- velafs unquotes Vela's own `"sha256:<hex>"` ETag to `sha256:<hex>`, the
+  form of the digest in listings; other ETags are compared as sent.
 - A reopened stream must report the same version as the first one, else the
   read fails with `EIO`. A missing ETag makes every reopen fail with `EIO`.
 - Each open and each reopen is one content request and pays the time to

@@ -47,6 +47,10 @@ The boundary between the filesystem and the backend.
     `off`. `Content` is the stream plus the version it serves, an opaque
     token such as an HTTP `ETag` (`""` when unknown), and the file's total
     size.
+  - `Entry.Digest` identifies a file's content (`"sha256:<hex>"` from Vela,
+    `""` when unknown). The Vela adapter reports Vela's own content ETag in
+    the same unquoted form, so a version and a digest of the same content
+    compare equal.
 - `Entry` describes a file, directory or symlink: path, name, kind (`File`,
   `Dir`, `Symlink`), size, modification time, revision and, for a symlink, its
   target (see Symlinks below).

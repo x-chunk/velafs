@@ -53,7 +53,7 @@ func (m *Mem) File(p, content string) {
 	m.entries[p] = memEntry{
 		Entry: store.Entry{
 			Path: p, Name: path.Base(p), Kind: store.KindFile, Size: int64(len(content)),
-			ModTime: m.tick(), Revision: rev,
+			ModTime: m.tick(), Revision: rev, Digest: "sha256:" + hex.EncodeToString(sum[:]),
 		},
 		data: []byte(content),
 		sum:  hex.EncodeToString(sum[:]),

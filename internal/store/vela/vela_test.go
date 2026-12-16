@@ -53,8 +53,8 @@ func TestListMapsDirsAndObjects(t *testing.T) {
 			Prefix: "docs/",
 			Dirs:   []string{"docs/math/"},
 			Objects: []api.Object{
-				{Path: "docs/a.txt", Name: "a.txt", Kind: api.KindFile, Size: 5, UpdatedAt: updated, Revision: 3},
-				{Path: "docs/l", Name: "l", Kind: api.KindSymlink, UpdatedAt: updated, Revision: 1,
+				{Path: "docs/a.txt", Name: "a.txt", Kind: api.KindFile, Size: 5, SHA256: testSHA, UpdatedAt: updated, Revision: 3},
+				{Path: "docs/l", Name: "l", Kind: api.KindSymlink, Size: 5, SHA256: testSHA, UpdatedAt: updated, Revision: 1,
 					Target: &api.SymlinkTarget{ID: "x", Path: ptr("docs/a.txt"), State: api.TargetOK}},
 				{Path: "docs/d", Name: "d", Kind: api.KindSymlink, UpdatedAt: updated, Revision: 1,
 					Target: &api.SymlinkTarget{ID: "y", Path: ptr("old/b.txt"), State: api.TargetTrashed}},
@@ -68,7 +68,7 @@ func TestListMapsDirsAndObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []store.Entry{
-		{Path: "docs/a.txt", Name: "a.txt", Kind: store.KindFile, Size: 5, ModTime: updated, Revision: 3},
+		{Path: "docs/a.txt", Name: "a.txt", Kind: store.KindFile, Size: 5, ModTime: updated, Revision: 3, Digest: "sha256:" + testSHA},
 		{Path: "docs/d", Name: "d", Kind: store.KindSymlink, ModTime: updated, Revision: 1, Dangling: true},
 		{Path: "docs/l", Name: "l", Kind: store.KindSymlink, ModTime: updated, Revision: 1, Target: "docs/a.txt"},
 		{Path: "docs/math", Name: "math", Kind: store.KindDir, ModTime: mountTime},
@@ -176,7 +176,7 @@ func TestOpenReportsVersion(t *testing.T) {
 		if r.PathValue("path") != "docs/a.txt" {
 			t.Errorf("path = %q", r.PathValue("path"))
 		}
-		w.Header().Set("ETag", `"sha256:abc"`)
+		w.Header().Set("ETag", `"sha256:`+testSHA+`"`)
 		w.Header().Set("Content-Length", "5")
 		io.WriteString(w, "hello")
 	})
@@ -188,7 +188,7 @@ func TestOpenReportsVersion(t *testing.T) {
 	}
 	defer c.Close()
 	b, err := io.ReadAll(c)
-	if err != nil || string(b) != "hello" || c.Version != `"sha256:abc"` || c.Size != 5 {
+	if err != nil || string(b) != "hello" || c.Version != "sha256:"+testSHA || c.Size != 5 {
 		t.Fatalf("OpenAt = %q, version %q, size %d, %v", b, c.Version, c.Size, err)
 	}
 }
@@ -235,3 +235,6 @@ func TestStatForbiddenEverywhere(t *testing.T) {
 		t.Fatalf("Stat(other) error = %v, want ErrPermission", err)
 	}
 }
+
+// testSHA is a well-formed SHA-256 hex digest for fixtures.
+const testSHA = "abababababababababababababababababababababababababababababababab"

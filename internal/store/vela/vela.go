@@ -80,6 +80,9 @@ func (s *Store) dirEntry(p string) store.Entry {
 // authenticated API still serves them.
 func objectEntry(o api.Object) store.Entry {
 	e := store.Entry{Path: o.Path, Name: o.Name, Kind: store.KindFile, Size: o.Size, ModTime: o.UpdatedAt, Revision: o.Revision}
+	if o.Kind == api.KindFile && isSHA256Hex(o.SHA256) {
+		e.Digest = "sha256:" + o.SHA256
+	}
 	if o.Kind == api.KindSymlink {
 		e.Kind = store.KindSymlink
 		e.Size = 0
@@ -140,9 +143,9 @@ func (s *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 	return out, nil
 }
 
-// OpenAt implements store.Store. Version is the raw ETag of the response:
-// Vela's SHA-256 validator, or the ETag of whatever serves the bytes after a
-// redirect.
+// OpenAt implements store.Store. Version is "sha256:<hex>", equal to the
+// entry's Digest, when Vela serves the bytes (its ETag is the content
+// SHA-256); after a redirect it is the raw ETag of whatever serves them.
 func (s *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
 	body, etag, size, err := s.downloadRange(ctx, p, off)
 	if err != nil {
