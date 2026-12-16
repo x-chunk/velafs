@@ -182,14 +182,14 @@ func TestOpenReportsVersion(t *testing.T) {
 	})
 	s, _ := newTestStore(t, mux)
 
-	c, err := s.Open(context.Background(), "docs/a.txt")
+	c, err := s.OpenAt(context.Background(), "docs/a.txt", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
 	b, err := io.ReadAll(c)
-	if err != nil || string(b) != "hello" || c.SHA256 != "abc" || c.Size != 5 {
-		t.Fatalf("Open = %q, sha %q, size %d, %v", b, c.SHA256, c.Size, err)
+	if err != nil || string(b) != "hello" || c.Version != "sha256:abc" || c.Size != 5 {
+		t.Fatalf("OpenAt = %q, version %q, size %d, %v", b, c.Version, c.Size, err)
 	}
 }
 
@@ -199,7 +199,7 @@ func TestOpenMissing(t *testing.T) {
 		writeErr(w, api.CodeNotFound)
 	})
 	s, _ := newTestStore(t, mux)
-	if _, err := s.Open(context.Background(), "nope"); !errors.Is(err, store.ErrNotExist) {
+	if _, err := s.OpenAt(context.Background(), "nope", 0); !errors.Is(err, store.ErrNotExist) {
 		t.Fatalf("Open error = %v, want ErrNotExist", err)
 	}
 }
@@ -233,28 +233,5 @@ func TestStatForbiddenEverywhere(t *testing.T) {
 	s, _ := newTestStore(t, mux)
 	if _, err := s.Stat(context.Background(), "other"); !errors.Is(err, store.ErrPermission) {
 		t.Fatalf("Stat(other) error = %v, want ErrPermission", err)
-	}
-}
-
-func TestOpenWithoutDigestReportsRevision(t *testing.T) {
-	// Behind nginx the ETag is nginx's own, so Open takes the revision from
-	// a stat to tell same-size versions apart.
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"6560f-5"`)
-		io.WriteString(w, "hello")
-	})
-	mux.HandleFunc("GET "+api.RouteObject+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, api.Object{Path: "a.txt", Name: "a.txt", Kind: api.KindFile, Size: 5, Revision: 7})
-	})
-	s, _ := newTestStore(t, mux)
-
-	c, err := s.Open(context.Background(), "a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	if c.SHA256 != "" || c.Revision != 7 {
-		t.Fatalf("Open = sha %q, revision %d; want no digest, revision 7", c.SHA256, c.Revision)
 	}
 }

@@ -80,7 +80,7 @@ func (c *Store) Stat(ctx context.Context, p string) (store.Entry, error) {
 	return c.s.Stat(ctx, p)
 }
 
-// Open implements store.Store. Content is never cached.
-func (c *Store) Open(ctx context.Context, p string) (store.Content, error) {
-	return c.s.Open(ctx, p)
+// OpenAt implements store.Store. Content is never cached.
+func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+	return c.s.OpenAt(ctx, p, off)
 }

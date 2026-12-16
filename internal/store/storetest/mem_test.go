@@ -42,28 +42,32 @@ func TestMemStatList(t *testing.T) {
 	}
 }
 
-func TestMemOpen(t *testing.T) {
+func TestMemOpenAt(t *testing.T) {
 	ctx := context.Background()
 	m := NewMem()
-	m.File("docs/a.txt", "hi")
+	m.File("f", "hello")
 
-	c, err := m.Open(ctx, "docs/a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := io.ReadAll(c)
-	c.Close()
-	if err != nil || string(b) != "hi" {
-		t.Fatalf("read %q, %v; want %q", b, err, "hi")
+	for _, tt := range []struct {
+		off  int64
+		want string
+	}{{0, "hello"}, {2, "llo"}, {5, ""}, {9, ""}} {
+		c, err := m.OpenAt(ctx, "f", tt.off)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(c)
+		c.Close()
+		if err != nil || string(b) != tt.want || c.Size != 5 {
+			t.Errorf("OpenAt(f, %d) = %q, size %d, %v; want %q, size 5", tt.off, b, c.Size, err, tt.want)
+		}
 	}
 
-	m.File("docs/a.txt", "hey")
-	c2, err := m.Open(ctx, "docs/a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c1, _ := m.OpenAt(ctx, "f", 0)
+	c1.Close()
+	m.File("f", "hey")
+	c2, _ := m.OpenAt(ctx, "f", 0)
 	c2.Close()
-	if c.SHA256 == c2.SHA256 {
-		t.Fatalf("SHA256 did not change after the content changed: %q", c.SHA256)
+	if c1.Version == "" || c1.SameVersion(c2) {
+		t.Fatalf("versions %q and %q: want non-empty and different after a rewrite", c1.Version, c2.Version)
 	}
 }

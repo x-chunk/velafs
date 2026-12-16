@@ -143,18 +143,19 @@ func (m *Mem) List(_ context.Context, dir string) ([]store.Entry, error) {
 	return out, nil
 }
 
-// Open implements store.Store. The stream reads a snapshot taken at open
+// OpenAt implements store.Store. The stream reads a snapshot taken at open
 // time, like an HTTP response body would.
-func (m *Mem) Open(_ context.Context, p string) (store.Content, error) {
+func (m *Mem) OpenAt(_ context.Context, p string, off int64) (store.Content, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.entries[p]
 	if !ok || e.Kind != store.KindFile {
 		return store.Content{}, fmt.Errorf("%w: %s", store.ErrNotExist, p)
 	}
+	data := e.data[min(off, int64(len(e.data))):]
 	return store.Content{
-		ReadCloser: io.NopCloser(bytes.NewReader(e.data)),
-		SHA256:     e.sum,
+		ReadCloser: io.NopCloser(bytes.NewReader(data)),
+		Version:    "sha256:" + e.sum,
 		Size:       e.Size,
 	}, nil
 }

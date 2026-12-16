@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -107,23 +108,20 @@ func (s *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 	return out, nil
 }
 
-// Open implements store.Store. Behind nginx the ETag is nginx's own and
-// carries no digest, so Open stats the object after the download starts and
-// reports its revision instead. A change that lands between the two requests
-// goes unnoticed; the window is one round trip.
-func (s *Store) Open(ctx context.Context, p string) (store.Content, error) {
+// OpenAt implements store.Store. vela/client cannot request a range yet, so
+// it downloads from the start and discards off bytes.
+func (s *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
 	body, info, err := s.c.Download(ctx, p)
 	if err != nil {
 		return store.Content{}, mapErr(err)
 	}
-	c := store.Content{ReadCloser: body, SHA256: info.SHA256, Size: info.Size}
-	if c.SHA256 == "" {
-		o, err := s.c.Stat(ctx, p)
-		if err != nil {
-			body.Close()
-			return store.Content{}, mapErr(err)
-		}
-		c.Revision = o.Revision
+	c := store.Content{ReadCloser: body, Size: info.Size}
+	if info.SHA256 != "" {
+		c.Version = "sha256:" + info.SHA256
+	}
+	if _, err := io.CopyN(io.Discard, body, off); err != nil && err != io.EOF {
+		body.Close()
+		return store.Content{}, mapErr(err)
 	}
 	return c, nil
 }

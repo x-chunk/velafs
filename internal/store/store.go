@@ -53,31 +53,19 @@ type Entry struct {
 // serves. The caller owns it and must close it.
 type Content struct {
 	io.ReadCloser
-	// SHA256 is the hex digest of the content, or "" when the backend cannot
-	// report it for this stream.
-	SHA256 string
-	// Size is the content length in bytes, or -1 when unknown.
+	// Version is an opaque token that is equal for equal content, such as an
+	// HTTP ETag, or "" when the backend cannot tell.
+	Version string
+	// Size is the total size of the file in bytes, not of the stream, or -1
+	// when unknown.
 	Size int64
-	// Revision is the entry revision the stream belongs to, or zero when the
-	// backend reports a digest instead or cannot tell.
-	Revision int64
 }
 
-// SameVersion reports whether c and o serve the same content version. It
-// compares digests when both are known, then revisions, then sizes. A size
-// comparison misses a change that keeps the size, and unknown sizes never
-// match, so callers fail safe when nothing better is available.
+// SameVersion reports whether c and o serve the same content version.
+// Unknown versions never match: a caller that cannot prove two streams are
+// the same version must not splice them.
 func (c Content) SameVersion(o Content) bool {
-	switch {
-	case c.SHA256 != "" && o.SHA256 != "":
-		return c.SHA256 == o.SHA256
-	case c.Revision != 0 && o.Revision != 0:
-		return c.Revision == o.Revision && c.Size == o.Size
-	case c.Size < 0 || o.Size < 0:
-		return false
-	default:
-		return c.Size == o.Size
-	}
+	return c.Version != "" && c.Version == o.Version
 }
 
 // Store is a read-only view of a backend. Implementations must be safe for
@@ -91,8 +79,9 @@ type Store interface {
 	// List returns the immediate children of the directory at dir, including
 	// subdirectories, sorted by name.
 	List(ctx context.Context, dir string) ([]Entry, error)
-	// Open opens the content of the file at path from its first byte.
-	Open(ctx context.Context, path string) (Content, error)
+	// OpenAt opens the content of the file at path starting at byte off.
+	// An off at or past the end gives an empty stream.
+	OpenAt(ctx context.Context, path string, off int64) (Content, error)
 }
 
 // Sentinel errors returned (wrapped) by Store implementations.

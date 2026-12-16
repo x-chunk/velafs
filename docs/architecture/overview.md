@@ -43,9 +43,10 @@ The boundary between the filesystem and the backend.
   - `Stat(ctx, path) (Entry, error)` returns one entry;
   - `List(ctx, dir) ([]Entry, error)` returns the immediate children of a
     directory, including subdirectories;
-  - `Open(ctx, path) (Content, error)` opens a file's content from the start.
-    `Content` is the stream plus the version it serves: SHA-256 when the
-    backend knows it, otherwise the entry revision, and size.
+  - `OpenAt(ctx, path, off) (Content, error)` opens a file's content at byte
+    `off`. `Content` is the stream plus the version it serves, an opaque
+    token such as an HTTP `ETag` (`""` when unknown), and the file's total
+    size.
 - `Entry` describes a file, directory or symlink: path, name, kind (`File`,
   `Dir`, `Symlink`), size, modification time, revision and, for a symlink, its
   target (see Symlinks below).
@@ -68,7 +69,7 @@ results per directory for half of `--cache-ttl` (at most 1024 directories).
 - `Stat` without a fresh parent listing goes to the backend and does not fetch
   a listing, so a path walk does not list every directory on the way.
 - Concurrent `List` calls for one directory share a single request. Errors are
-  not cached. `Open` passes through.
+  not cached. `OpenAt` passes through.
 - There is no invalidation: a change on the server is visible once both the
   listing and the kernel caches expire, within about `--cache-ttl`.
 
@@ -119,12 +120,9 @@ guarded by a mutex because the kernel may issue reads concurrently.
 - A read ahead of the current offset discards the gap.
 - A read behind the current offset closes the stream and reopens it from the
   start, then discards up to the requested offset.
-- On reopen, the new stream's version must match the first one: SHA-256 when
-  both are known (Vela reports it in the `ETag` in direct mode, not behind
-  nginx), otherwise revision and size. Behind nginx the adapter stats the
-  object right after the download starts to learn the revision; a change
-  landing between those two requests goes unnoticed. With nothing better than
-  unknown sizes, versions never match. On mismatch the read fails with `EIO`. A file can
+- On reopen, the new stream's version must match the first one. Unknown
+  versions never match, so a reopen without a version fails safe. On
+  mismatch the read fails with `EIO`. A file can
   change under a handle at any time, through an upload or a v0.11 text edit,
   and splicing two versions into one read would silently corrupt data.
 
@@ -182,4 +180,4 @@ current path and state.
    hits the listing while it is fresh.
 
 `cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
-`Store.Open("docs/a.txt")`, opened on the first read.
+`Store.OpenAt("docs/a.txt", 0)`, opened on the first read.

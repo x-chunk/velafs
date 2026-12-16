@@ -148,7 +148,7 @@ func (h *handle) open() syscall.Errno {
 	h.cancel = cancel
 	h.cmu.Unlock()
 
-	c, err := h.s.Open(ctx, h.path)
+	c, err := h.s.OpenAt(ctx, h.path, 0)
 	if err != nil {
 		return toErrno(err)
 	}

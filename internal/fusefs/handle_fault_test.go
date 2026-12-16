@@ -28,9 +28,13 @@ func (f *faultStore) List(context.Context, string) ([]store.Entry, error) {
 	return []store.Entry{{Path: "f", Name: "f", Kind: store.KindFile, Size: f.size}}, nil
 }
 
-func (f *faultStore) Open(ctx context.Context, _ string) (store.Content, error) {
+func (f *faultStore) OpenAt(ctx context.Context, _ string, off int64) (store.Content, error) {
 	f.opens.Add(1)
-	return store.Content{ReadCloser: io.NopCloser(f.newStream(ctx)), SHA256: "v", Size: f.size}, nil
+	r := f.newStream(ctx)
+	if off > 0 {
+		io.CopyN(io.Discard, r, off)
+	}
+	return store.Content{ReadCloser: io.NopCloser(r), Version: "v", Size: f.size}, nil
 }
 
 // cutReader returns its data, then io.ErrUnexpectedEOF, like an HTTP body
