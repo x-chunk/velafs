@@ -19,7 +19,7 @@ const ttl = 5 * time.Second
 // fakeClock is a cachev2.Clock that moves only when told to.
 type fakeClock struct{ n atomic.Int64 }
 
-func (c *fakeClock) Nanotime() int64          { return c.n.Load() }
+func (c *fakeClock) Nanotime() int64         { return c.n.Load() }
 func (c *fakeClock) advance(d time.Duration) { c.n.Add(int64(d)) }
 
 // countingStore counts backend calls and can fail or block List.
