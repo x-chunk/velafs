@@ -1,0 +1,187 @@
+package contentcache
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// staleTemp is how old a temporary file must be before openDisk removes it.
+// Younger ones may belong to a fill in progress in another mount sharing the
+// directory.
+const staleTemp = time.Hour
+
+// errDigestMismatch reports downloaded bytes that do not hash to the
+// expected digest, typically because the file changed during the download.
+var errDigestMismatch = errors.New("content does not match its digest")
+
+// disk stores file contents under <dir>/blobs/<2 hex>/<64 hex>, keyed by
+// SHA-256, and keeps their total size at most max by evicting the least
+// recently used blobs (by mtime, which open refreshes).
+//
+// Blobs are immutable and written by rename, so several processes may share
+// one directory; each only serializes its own evictions.
+type disk struct {
+	dir string
+	max int64
+	mu  sync.Mutex // serializes eviction within the process
+}
+
+// openDisk prepares dir for use as a disk tier limited to max bytes. It
+// creates the blobs and tmp directories with mode 0700 and removes temporary
+// files left by fills that never finished.
+func openDisk(dir string, max int64) (*disk, error) {
+	for _, sub := range []string{"blobs", "tmp"} {
+		p := filepath.Join(dir, sub)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			return nil, err
+		}
+		// MkdirAll leaves an existing directory's mode alone; the cache holds
+		// private data, so tighten it.
+		if err := os.Chmod(p, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	d := &disk{dir: dir, max: max}
+	ents, err := os.ReadDir(filepath.Join(dir, "tmp"))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range ents {
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > staleTemp {
+			os.Remove(filepath.Join(dir, "tmp", e.Name()))
+		}
+	}
+	return d, nil
+}
+
+// hexOf returns the hex part of a "sha256:<64 lowercase hex>" digest and
+// whether digest has that form. Only such digests are used as file names.
+func hexOf(digest string) (string, bool) {
+	h, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(h) != 64 {
+		return "", false
+	}
+	for i := range len(h) {
+		if c := h[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", false
+		}
+	}
+	return h, true
+}
+
+// blobPath returns where the blob for digest lives. digest must be valid.
+func (d *disk) blobPath(digest string) string {
+	h, _ := hexOf(digest)
+	return filepath.Join(d.dir, "blobs", h[:2], h)
+}
+
+// open returns the blob for digest, or an error wrapping fs.ErrNotExist if
+// it is not cached or digest is not a SHA-256 digest. A hit refreshes the
+// blob's mtime, which is what eviction orders by. The caller closes the file.
+func (d *disk) open(digest string) (*os.File, error) {
+	if _, ok := hexOf(digest); !ok {
+		return nil, fs.ErrNotExist
+	}
+	p := d.blobPath(digest)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	os.Chtimes(p, now, now) // best effort: a failure only skews eviction
+	return f, nil
+}
+
+// put stores the content read from r under digest. It hashes while writing a
+// temporary file and publishes it only if the hash equals digest, returning
+// errDigestMismatch otherwise. A blob larger than the disk limit is not kept.
+// put then evicts blobs until the total fits the limit.
+func (d *disk) put(digest string, r io.Reader) error {
+	want, ok := hexOf(digest)
+	if !ok {
+		return fmt.Errorf("unsupported digest %q", digest)
+	}
+	tmp, err := os.CreateTemp(filepath.Join(d.dir, "tmp"), "fill-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // a no-op once renamed
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), r)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != want {
+		return errDigestMismatch
+	}
+	if n > d.max {
+		return nil
+	}
+	p := d.blobPath(digest)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		return err
+	}
+	return d.evict()
+}
+
+// evict removes the least recently used blobs until their total size is at
+// most d.max. Blobs removed concurrently by another process are skipped.
+func (d *disk) evict() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	type blob struct {
+		path  string
+		size  int64
+		mtime time.Time
+	}
+	var blobs []blob
+	var total int64
+	err := filepath.WalkDir(filepath.Join(d.dir, "blobs"), func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if e.IsDir() {
+			return nil
+		}
+		fi, err := e.Info()
+		if err != nil {
+			return nil // removed since the directory was read
+		}
+		blobs = append(blobs, blob{p, fi.Size(), fi.ModTime()})
+		total += fi.Size()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(blobs, func(i, j int) bool { return blobs[i].mtime.Before(blobs[j].mtime) })
+	for _, b := range blobs {
+		if total <= d.max {
+			break
+		}
+		if err := os.Remove(b.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		total -= b.size
+	}
+	return nil
+}

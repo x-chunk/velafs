@@ -1,0 +1,163 @@
+package contentcache
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// digestOf returns the store digest of s.
+func digestOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func newTestDisk(t *testing.T, max int64) (*disk, string) {
+	t.Helper()
+	dir := t.TempDir()
+	d, err := openDisk(dir, max)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d, dir
+}
+
+func mustPut(t *testing.T, d *disk, content string) {
+	t.Helper()
+	if err := d.put(digestOf(content), strings.NewReader(content)); err != nil {
+		t.Fatalf("put(%q): %v", content, err)
+	}
+}
+
+// has reports whether d serves content.
+func has(t *testing.T, d *disk, content string) bool {
+	t.Helper()
+	f, err := d.open(digestOf(content))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil || string(b) != content {
+		t.Fatalf("blob for %q holds %q, %v", content, b, err)
+	}
+	return true
+}
+
+// age sets the mtime of the blob holding content to ago in the past.
+func age(t *testing.T, d *disk, content string, ago time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-ago)
+	if err := os.Chtimes(d.blobPath(digestOf(content)), at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPutThenOpen(t *testing.T) {
+	d, dir := newTestDisk(t, 1<<20)
+	mustPut(t, d, "hello")
+	if !has(t, d, "hello") {
+		t.Fatal("blob missing after put")
+	}
+	fi, err := os.Stat(d.blobPath(digestOf("hello")))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("blob mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	for _, sub := range []string{"blobs", "tmp"} {
+		fi, err := os.Stat(filepath.Join(dir, sub))
+		if err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("%s mode = %v, %v; want 0700", sub, fi.Mode().Perm(), err)
+		}
+	}
+}
+
+func TestFillDiscardsMismatchedDigest(t *testing.T) {
+	d, dir := newTestDisk(t, 1<<20)
+	if err := d.put(digestOf("world"), strings.NewReader("hello")); !errors.Is(err, errDigestMismatch) {
+		t.Fatalf("put error = %v, want errDigestMismatch", err)
+	}
+	if _, err := d.open(digestOf("world")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("open after mismatch = %v, want ErrNotExist", err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "tmp")); len(left) != 0 {
+		t.Fatalf("tmp holds %d files after a failed put", len(left))
+	}
+}
+
+func TestEvictsLeastRecentlyUsed(t *testing.T) {
+	d, _ := newTestDisk(t, 10)
+	mustPut(t, d, "AAAAAA")
+	age(t, d, "AAAAAA", time.Hour)
+	mustPut(t, d, "BBBBBB")
+	if has(t, d, "AAAAAA") || !has(t, d, "BBBBBB") {
+		t.Fatal("want the older blob evicted and the newer kept")
+	}
+}
+
+func TestOpenTouchesMtime(t *testing.T) {
+	d, _ := newTestDisk(t, 12)
+	mustPut(t, d, "AAAAAA")
+	age(t, d, "AAAAAA", 2*time.Hour)
+	mustPut(t, d, "BBBBBB")
+	age(t, d, "BBBBBB", time.Hour)
+	has(t, d, "AAAAAA") // a hit makes A the most recently used
+	mustPut(t, d, "CCCCCC")
+	if !has(t, d, "AAAAAA") || has(t, d, "BBBBBB") || !has(t, d, "CCCCCC") {
+		t.Fatal("want B evicted, A and C kept")
+	}
+}
+
+func TestBlobLargerThanMaxNotKept(t *testing.T) {
+	d, _ := newTestDisk(t, 4)
+	mustPut(t, d, "toolarge")
+	if has(t, d, "toolarge") {
+		t.Fatal("blob larger than the limit was kept")
+	}
+}
+
+func TestOpenDiskRemovesStaleTemp(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := openDisk(dir, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, "tmp", "stale")
+	fresh := filepath.Join(dir, "tmp", "fresh")
+	for p, ago := range map[string]time.Duration{stale: 2 * time.Hour, fresh: time.Minute} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-ago)
+		os.Chtimes(p, at, at)
+	}
+	if _, err := openDisk(dir, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("stale temp file survived openDisk")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("fresh temp file was removed; it may belong to another mount")
+	}
+}
+
+func TestPutRejectsBadDigest(t *testing.T) {
+	d, _ := newTestDisk(t, 1<<20)
+	for _, dg := range []string{"md5:x", "sha256:XYZ", "sha256:../../etc", ""} {
+		if err := d.put(dg, strings.NewReader("x")); err == nil {
+			t.Errorf("put(%q) succeeded", dg)
+		}
+		if _, err := d.open(dg); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("open(%q) = %v, want ErrNotExist", dg, err)
+		}
+	}
+}
