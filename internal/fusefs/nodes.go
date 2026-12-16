@@ -147,8 +147,15 @@ func (d *dirNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 
 // Open implements fs.NodeOpener. The kernel rejects write opens on the
 // read-only mount before they reach this method.
+//
+// Files are opened with direct I/O. Otherwise the kernel stops reading at
+// the size it has cached, so a file that grew on the server would be read
+// silently truncated, and two handles opened across a change could mix
+// versions through the shared page cache. The cost: no page cache, so
+// re-reads download again, and mmap (including exec) of files on the mount
+// fails, as go-fuse 2.12 cannot request FUSE_DIRECT_IO_ALLOW_MMAP.
 func (f *fileNode) Open(context.Context, uint32) (fs.FileHandle, uint32, syscall.Errno) {
-	return newHandle(f.fs.s, f.entry().Path), 0, 0
+	return newHandle(f.fs.s, f.entry().Path), fuse.FOPEN_DIRECT_IO, 0
 }
 
 // Readlink implements fs.NodeReadlinker.

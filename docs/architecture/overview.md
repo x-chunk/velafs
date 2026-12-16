@@ -137,6 +137,14 @@ A read blocked on a stalled server is aborted when the kernel interrupts it
 Each stream has its own context for this, because the stream outlives the
 read request that opened it.
 
+Files are opened with direct I/O (`FOPEN_DIRECT_IO`). The kernel otherwise
+stops reading at the size it has cached, so a file that grew on the server
+within the cache TTL would be read silently truncated, and handles opened
+across a change could mix versions through the shared page cache. The cost
+is no page cache (a re-read downloads again) and no `mmap`, which includes
+executing files from the mount: go-fuse 2.12 cannot request
+`FUSE_DIRECT_IO_ALLOW_MMAP`.
+
 The mount sets go-fuse's `SyncRead`, so the kernel sends one READ per handle
 at a time, in offset order. Otherwise readahead READs arrive concurrently and
 out of order, and each late one would reopen the stream from the start.

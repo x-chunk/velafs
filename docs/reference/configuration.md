@@ -50,3 +50,5 @@ The names match the vela CLI, so an environment set up for `vela` works for
 - Linux with FUSE3: `/dev/fuse` and `fusermount3` (on Arch, the `fuse3`
   package).
 - The mount is read-only; every write fails with `EROFS`.
+- Files are read with direct I/O: `mmap` of a file on the mount, and
+  therefore running programs from it, fails.
