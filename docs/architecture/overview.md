@@ -25,11 +25,12 @@ internal/fusefs       go-fuse nodes, file handles, errno mapping
       |  depends only on the Store interface
 internal/store        Store, Entry, sentinel errors
       ^  implemented by
-internal/store/cache  listing cache, wraps any Store
-internal/store/vela   adapter over go.xchunk.org/vela/client
+internal/store/contentcache  file content cache, wraps any Store
+internal/store/cache         listing cache, wraps any Store
+internal/store/vela          adapter over go.xchunk.org/vela/client
 ```
 
-At run time the chain is `fusefs -> cache -> vela`.
+At run time the chain is `fusefs -> contentcache -> cache -> vela`.
 
 Dependencies point down. `internal/fusefs` never imports Vela packages, and
 `internal/store` never imports go-fuse or Vela packages. The reasoning is in
@@ -76,6 +77,33 @@ results per directory for half of `--cache-ttl` (at most 1024 directories).
   not cached. `OpenAt` passes through.
 - There is no invalidation: a change on the server is visible once both the
   listing and the kernel caches expire, within about `--cache-ttl`.
+
+### internal/store/contentcache
+
+A `Store` decorator that serves `OpenAt` from local copies of file content,
+keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
+
+- `OpenAt` stats the path, which the listing cache answers, to learn its
+  digest. Content is immutable per digest, so a hit is never stale: whether a
+  path still holds those bytes is the listing's call, as for metadata.
+- Memory tier: files up to 256 KiB, at most 256 of them (64 MiB), for half of
+  `--cache-ttl`. Disk tier: `<dir>/blobs/<2 hex>/<64 hex>`, mode 0600 in 0700
+  directories, total size bounded by `--content-cache-size`, least recently
+  opened blobs evicted first (by mtime, which a hit refreshes).
+- On a miss the read streams from the backend, and a file up to 64 MiB is
+  downloaded in full in the background. Concurrent misses on one digest share
+  one download (`cache/v2` single-flight), which also remembers completed
+  fills. Bytes are stored only if their SHA-256 equals the digest, so a file
+  changed during the download is discarded and fetched again next time.
+- A hit reports `Version` equal to the digest, which is also the version Vela
+  reports for those bytes, so a handle may reopen across cache and backend.
+- Cache failures never fail a read: an unusable directory disables the disk
+  tier with a log line, a failed fill is logged and retried on a later miss.
+  Several mounts may share a directory: blobs are published by rename, and
+  temporary files older than an hour are removed at startup.
+- Files are still read with direct I/O, so the kernel page cache does not
+  keep them between opens; each open of a cached file reads it from the
+  memory or disk tier.
 
 ### internal/store/vela
 
@@ -181,7 +209,8 @@ current path and state.
   CLI, so it can later become `vela mount`.
 - The API key comes from an environment variable, never from a flag, so it does
   not show up in the process list or shell history.
-- Runs in the foreground and unmounts on SIGINT or SIGTERM.
+- Runs in the foreground and unmounts on SIGINT or SIGTERM; after unmounting
+  it cancels the content cache's background downloads.
 
 ## Request flow
 
@@ -195,4 +224,6 @@ current path and state.
    hits the listing while it is fresh.
 
 `cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
-`Store.OpenAt("docs/a.txt", 0)`, opened on the first read.
+`Store.OpenAt("docs/a.txt", 0)`, opened on the first read. The content cache
+serves it from memory or disk if it holds the entry's digest; otherwise it
+streams from Vela and downloads the file in the background for next time.

@@ -35,9 +35,11 @@ or HTTP/1.1, proxies, timeouts) matters in every mode: see
   form of the digest in listings; other ETags are compared as sent.
 - A reopened stream must report the same version as the first one, else the
   read fails with `EIO`. A missing ETag makes every reopen fail with `EIO`.
-- Each open and each reopen is one content request and pays the time to
-  first byte of the mode. Nothing is cached between opens: files are read
-  with direct I/O and there is no content cache yet.
+- Each open and each reopen that misses the content cache is one content
+  request and pays the time to first byte of the mode. A file up to 64 MiB
+  is downloaded in full after its first open, so later opens are served
+  locally while the file's digest is unchanged. A file without a SHA-256 in
+  its listing is never cached.
 
 ## Finding out which mode a server uses
 

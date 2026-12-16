@@ -15,10 +15,11 @@ track local changes once writes exist.
 - Keep the listing cache (`internal/store/cache`) for minutes instead of
   seconds, with invalidation by revision or by server change notifications
   (see below).
-- Cache file contents on local disk keyed by SHA-256, which Vela already
-  reports, so unchanged files are never downloaded twice.
-- Ranged reads: Vela serves `Range` requests, so random access does not have
-  to reopen streams from the start.
+- Serve content cache hits through the kernel page cache instead of direct
+  I/O, for example with `FOPEN_KEEP_CACHE` when the digest is unchanged, so
+  re-reads and `mmap` of cached files work.
+- A sparse, chunked content cache, so large files such as videos are cached
+  for the parts that are read.
 
 ## Writes
 

@@ -6,7 +6,8 @@ what the host needs to run it.
 ## Command
 
 ```sh
-velafs mount [--url URL] [--cache-ttl DURATION] [--debug] <mountpoint>
+velafs mount [--url URL] [--cache-ttl DURATION] [--content-cache-size SIZE]
+             [--content-cache-dir DIR] [--debug] <mountpoint>
 ```
 
 `<mountpoint>` must be an existing directory. velafs runs in the foreground
@@ -33,7 +34,9 @@ unreachable server fails at startup instead of as I/O errors later.
 | --- | --- | --- |
 | `--url` | `$VELA_URL` | Vela server URL, `http://` or `https://`. |
 | `--debug` | off | Log every FUSE request and reply to stderr. |
-| `--cache-ttl` | `5s` | Freshness budget for all caches: changes on the server show up after at most about this delay. It is split in half between the listing cache and the kernel's attribute, entry and missing-name caches, because the two stack. `0` disables all caching; negative values are rejected. |
+| `--cache-ttl` | `5s` | Freshness budget for metadata: changes on the server show up after at most about this delay. It is split in half between the listing cache and the kernel's attribute, entry and missing-name caches, because the two stack; the content cache keeps small files in memory for the same half. `0` disables these caches (not the content cache on disk); negative values are rejected. |
+| `--content-cache-size` | `1GiB` | Disk limit of the file content cache, as bytes or with a `KiB`, `MiB` or `GiB` suffix. `0` disables the content cache, memory tier included. The cache never serves stale content: entries are keyed by SHA-256. |
+| `--content-cache-dir` | user cache dir + `/velafs` (`$XDG_CACHE_HOME/velafs` or `~/.cache/velafs`) | Where cached content lives, mode 0700. It holds copies of private files; remove it to clear the cache. Several mounts may share it. |
 
 ## Environment variables
 

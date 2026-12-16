@@ -7,6 +7,7 @@ Layout:
 - `cmd/velafs`: the `velafs mount` command: flags, API key from the environment, mount lifecycle, signals.
 - `internal/store`: the `Store` interface (`Stat`, `List`, `OpenAt`), `Entry` and sentinel errors. Imports neither go-fuse nor Vela packages.
 - `internal/store/cache`: a `Store` decorator caching directory listings with `go.xchunk.org/cache/v2`; answers `Stat` from a fresh parent listing.
+- `internal/store/contentcache`: a `Store` decorator caching file content in memory and on disk, keyed by SHA-256 digest, with background fills.
 - `internal/store/vela`: the `Store` implementation over `go.xchunk.org/vela/client`.
 - `internal/fusefs`: go-fuse v2 nodes, streaming file handles and errno mapping. Depends only on `internal/store`.
 

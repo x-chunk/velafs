@@ -17,7 +17,8 @@ env file sets `VELA_R2_DELIVERY`.
   This dominates the cost of opening files: a file manager that opens one
   photo several times (type detection, thumbnail, viewer) pays it each time.
   velafs's range requests keep each open from re-downloading bytes it does
-  not need, but cannot remove the per-request latency; a content cache would.
+  not need, and the content cache serves later opens of files up to 64 MiB
+  without any request; the first open of each file still pays it.
 - **Failure modes:** R2 errors surface as velad errors; `unavailable` and
   `rate_limited` map to `EIO` on reads (content requests are not retried, see
   [proxies-and-http.md](proxies-and-http.md)).
