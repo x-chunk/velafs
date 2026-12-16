@@ -1,0 +1,51 @@
+# velafs on different Vela deployments
+
+This folder describes how velafs behaves with each way a Vela server can be
+deployed: who serves file bytes, what velafs sees as the content version, and
+what that means for latency and failures.
+
+Facts about Vela come from Vela v0.11's `docs/storage.md` and
+`docs/configuration.md`; facts about velafs come from its code, mainly
+`internal/store/vela` (`downloadRange`) and `internal/fusefs` (the read
+handle).
+
+## Delivery modes
+
+| Mode | Selected by | Bytes served by | Version velafs sees | Typical time to first byte |
+| --- | --- | --- | --- | --- |
+| [FS direct](fs-direct.md) | `VELA_STORAGE=fs`, `VELA_ACCEL_PREFIX` empty (defaults) | velad from local disk | Vela's `"sha256:..."` ETag | low |
+| [FS accel](fs-accel.md) | `VELA_STORAGE=fs`, `VELA_ACCEL_PREFIX` set | nginx from local disk | Vela's ETag if nginx re-emits it, else nginx's own | low |
+| [R2 proxy](r2-proxy.md) | `VELA_STORAGE=r2`, `VELA_R2_DELIVERY=proxy` (default for R2) | velad, streaming from R2 | Vela's `"sha256:..."` ETag | R2 latency, often 100–300 ms |
+| [R2 redirect](r2-redirect.md) | `VELA_STORAGE=r2`, `VELA_R2_DELIVERY=redirect` | R2, after a redirect | R2's ETag (not SHA-256) | velad round trip plus R2 latency |
+
+Metadata (`List`, `Stat`) always goes through velad and the Vela API, in every
+mode; only content delivery differs. The HTTP path in front of velad (HTTP/2
+or HTTP/1.1, proxies, timeouts) matters in every mode: see
+[proxies-and-http.md](proxies-and-http.md).
+
+## What is the same everywhere
+
+- velafs asks for content with `Range: bytes=off-` (none at offset 0). All
+  modes serve single ranges; a server that ignores the range is handled by
+  discarding bytes, an offset past the end gives an empty read.
+- A reopened stream must report the same version as the first one, else the
+  read fails with `EIO`. A missing ETag makes every reopen fail with `EIO`.
+- Each open and each reopen is one content request and pays the time to
+  first byte of the mode. Nothing is cached between opens: files are read
+  with direct I/O and there is no content cache yet.
+
+## Finding out which mode a server uses
+
+From the server's environment: `VELA_STORAGE`, `VELA_ACCEL_PREFIX` and
+`VELA_R2_DELIVERY` (for example in the env file passed to `docker run`).
+
+From a client, without access to the server:
+
+```sh
+curl -sI -H "Authorization: Bearer $VELA_KEY" \
+  "$VELA_URL/api/v1/content/<some/file>"
+```
+
+- `302` with a `Location` on the S3/R2 origin: R2 redirect.
+- `200` with `ETag: "sha256:..."`: FS direct, R2 proxy, or FS accel with the
+  supplied nginx locations. Response time tells R2 (slower) from disk.

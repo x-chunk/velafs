@@ -6,3 +6,9 @@
 - [decisions/0003-range-reads.md](decisions/0003-range-reads.md): why content streams start at the requested offset via Range and how velafs fetches them without vela/client.
 - [vision.md](vision.md): likely next steps beyond the read-only milestone (caching, inode tree, writes, change notifications, integration).
 - [reference/configuration.md](reference/configuration.md): flags, environment variables and host requirements of `velafs mount`.
+- [reference/deployments/README.md](reference/deployments/README.md): how velafs behaves with each Vela delivery mode, and how to tell which one a server uses.
+- [reference/deployments/fs-direct.md](reference/deployments/fs-direct.md): velafs against Vela's default local-disk delivery.
+- [reference/deployments/fs-accel.md](reference/deployments/fs-accel.md): velafs when nginx serves file bytes through X-Accel-Redirect.
+- [reference/deployments/r2-proxy.md](reference/deployments/r2-proxy.md): velafs when velad streams files from R2 (the default R2 mode).
+- [reference/deployments/r2-redirect.md](reference/deployments/r2-redirect.md): velafs when velad redirects content to presigned R2 URLs.
+- [reference/deployments/proxies-and-http.md](reference/deployments/proxies-and-http.md): HTTP/2 versus HTTP/1.1, timeouts, retries and headers on the path to velad.
