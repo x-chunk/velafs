@@ -45,10 +45,14 @@ From the server's environment: `VELA_STORAGE`, `VELA_ACCEL_PREFIX` and
 From a client, without access to the server:
 
 ```sh
-curl -sI -H "Authorization: Bearer $VELA_KEY" \
+curl -s -o /dev/null -D - -r 0-0 -H "Authorization: Bearer $VELA_KEY" \
   "$VELA_URL/api/v1/content/<some/file>"
 ```
 
+This sends a `GET` for one byte and prints the response headers. Do not use
+`curl -I`: Vela answers `HEAD` with `200` and its ETag before it decides to
+redirect, so an R2 redirect server would look like a proxy one.
+
 - `302` with a `Location` on the S3/R2 origin: R2 redirect.
-- `200` with `ETag: "sha256:..."`: FS direct, R2 proxy, or FS accel with the
+- `206` (or `200`) with `ETag: "sha256:..."`: FS direct, R2 proxy, or FS accel with the
   supplied nginx locations. Response time tells R2 (slower) from disk.
