@@ -51,6 +51,8 @@ github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiT
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 github.com/spf13/pflag v1.0.10 h1:4EBh2KAYBwaONj6b2Ye1GiHfwjqyROoF4RwYO+vPwFk=
 github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
+go.xchunk.org/cache/v2 v2.0.0-alpha.2 h1:iJfHMTmz2/tuZNd19EvakntVa5Li6qyJDAXggDqEyhs=
+go.xchunk.org/cache/v2 v2.0.0-alpha.2/go.mod h1:QpLt6pLvleCXvr1j09hwreYyMu8ChNU7yPuKlUcIHZc=
 go.xchunk.org/vela v0.11.0 h1:cv11lY0AUQjGD4t1hj8WtIt0YY2mOmlKRJvzK/rszfA=
 go.xchunk.org/vela v0.11.0/go.mod h1:QW7zu+Suvk5iwGOEP+7sGouEor5ZOZXIBKtqdIfgKTA=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=

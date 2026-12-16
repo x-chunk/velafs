@@ -7,15 +7,14 @@ built.
 ## Own inode tree
 
 An in-memory tree of nodes with explicit invalidation, instead of relying only
-on kernel TTLs. It gives stable inode numbers, lets lookups be answered from a
-parent's listing instead of a `Stat` per name, and is the natural place to
+on kernel TTLs. It gives stable inode numbers and is the natural place to
 track local changes once writes exist.
 
 ## Metadata and content caching
 
-- Cache `Stat` and `List` results longer than the kernel TTL, with
-  invalidation by revision. Likely built on `go.xchunk.org/cache/v2` as a
-  decorator around `Store`.
+- Keep the listing cache (`internal/store/cache`) for minutes instead of
+  seconds, with invalidation by revision or by server change notifications
+  (see below).
 - Cache file contents on local disk keyed by SHA-256, which Vela already
   reports, so unchanged files are never downloaded twice.
 - Ranged reads: Vela serves `Range` requests, so random access does not have

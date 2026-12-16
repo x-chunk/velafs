@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/spf13/cobra v1.10.2
+	go.xchunk.org/cache/v2 v2.0.0-alpha.2
 	go.xchunk.org/vela v0.11.0
 )
 

@@ -10,8 +10,8 @@ The first milestone is a read-only mount of one Vela server:
 - list directories, stat files, read file contents, read symlinks;
 - no writes: the filesystem is mounted with `ro`, so the kernel itself answers
   `EROFS` for mkdir, write, unlink, rename and similar calls;
-- no caching of its own: freshness relies on short kernel attribute and entry
-  TTLs.
+- short-lived caching only: directory listings and the kernel's attribute,
+  entry and negative caches live for a few seconds, without invalidation.
 
 Anything beyond that is out of scope for now and tracked in
 [../vision.md](../vision.md).
@@ -25,8 +25,11 @@ internal/fusefs       go-fuse nodes, file handles, errno mapping
       |  depends only on the Store interface
 internal/store        Store, Entry, sentinel errors
       ^  implemented by
+internal/store/cache  listing cache, wraps any Store
 internal/store/vela   adapter over go.xchunk.org/vela/client
 ```
+
+At run time the chain is `fusefs -> cache -> vela`.
 
 Dependencies point down. `internal/fusefs` never imports Vela packages, and
 `internal/store` never imports go-fuse or Vela packages. The reasoning is in
@@ -52,6 +55,21 @@ The boundary between the filesystem and the backend.
   slash; the root directory is `""`.
 - Implementations must be safe for concurrent use: the kernel issues calls in
   parallel.
+
+### internal/store/cache
+
+A `Store` decorator, backed by `go.xchunk.org/cache/v2`, that caches `List`
+results per directory for the cache TTL (at most 1024 directories).
+
+- `Stat` of a path whose parent has a fresh listing is answered from it: the
+  entry, or `ErrNotExist` when the name is missing. Since a directory view
+  looks up every entry it lists, this turns one request per entry into one
+  per directory, and removes the second request directories needed.
+- `Stat` without a fresh parent listing goes to the backend and does not fetch
+  a listing, so a path walk does not list every directory on the way.
+- Concurrent `List` calls for one directory share a single request. Errors are
+  not cached. `Open` passes through.
+- There is no invalidation: a change on the server is visible after the TTL.
 
 ### internal/store/vela
 
@@ -145,10 +163,10 @@ current path and state.
 
 1. The kernel looks up `docs` in the root: `Lookup` calls `Store.Stat("docs")`.
 2. `readdir` calls `Store.List("docs")` and returns names and types.
-3. Per entry, `Lookup` calls `Store.Stat` and returns its attributes, which the
-   kernel caches for the TTL. A `getattr` after the TTL calls `Store.Stat`
-   again. A large directory therefore costs one request per entry; answering
-   lookups from the parent's listing is in [../vision.md](../vision.md).
+3. Per entry, `Lookup` calls `Store.Stat`, which the cache answers from the
+   listing of step 2 without a request; the kernel caches the attributes for
+   the TTL. A `getattr` after the TTL calls `Store.Stat` again, which again
+   hits the listing while it is fresh.
 
 `cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
 `Store.Open("docs/a.txt")`, opened on the first read.
