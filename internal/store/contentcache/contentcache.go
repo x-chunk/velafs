@@ -1,0 +1,239 @@
+// Package contentcache provides a store.Store decorator that serves file
+// content from a local cache keyed by content digest.
+//
+// A digest names immutable bytes, so cached content is never stale: which
+// bytes a path currently holds is decided by the digest in its entry, and so
+// by the freshness of the listing below this decorator. Small files are also
+// kept in memory.
+package contentcache
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"sync"
+	"time"
+
+	cachev2 "go.xchunk.org/cache/v2"
+
+	"go.xchunk.org/velafs/internal/store"
+)
+
+const (
+	// prefetchMax is the largest file downloaded in full, in the background,
+	// on a cache miss. Larger files, typically videos, are only streamed.
+	prefetchMax = 64 << 20
+	// memoryMax is the largest file kept in memory as well as on disk.
+	memoryMax = 256 << 10
+	// memoryEntries bounds the memory tier to memoryEntries*memoryMax bytes
+	// (64 MiB).
+	memoryEntries = 256
+	// fillIndexTTL is how long a completed fill is remembered when the
+	// memory tier is disabled.
+	fillIndexTTL = time.Minute
+)
+
+// Config configures a Store.
+type Config struct {
+	// Dir holds the disk tier. If it cannot be used, the disk tier is
+	// disabled and New logs why.
+	Dir string
+	// MaxDisk bounds the disk tier in bytes; 0 or less disables it.
+	MaxDisk int64
+	// MemoryTTL is how long small files stay in memory; 0 or less disables
+	// the memory tier. It also bounds how long a completed fill is
+	// remembered.
+	MemoryTTL time.Duration
+}
+
+// Store is a store.Store that serves OpenAt from a memory tier and a disk
+// tier keyed by Entry.Digest, and passes everything else to the wrapped
+// store. On a miss it streams from the wrapped store and, for files up to
+// 64 MiB, downloads the whole file in the background; concurrent misses on
+// one digest share one download.
+//
+// OpenAt calls Stat on every open, so the wrapped store should answer Stat
+// cheaply, as the listing cache does. Store is safe for concurrent use.
+// Close it to stop background downloads.
+type Store struct {
+	s    store.Store
+	disk *disk                          // nil: disk tier disabled
+	mem  *cachev2.Cache[string, []byte] // nil: memory tier disabled
+	// fills makes downloads single-flight per digest and remembers which
+	// ones completed.
+	fills *cachev2.Cache[string, struct{}]
+
+	prefetchMax int64 // a field so tests can lower it
+
+	ctx    context.Context // parent of every fill; canceled by Close
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// New returns a Store over s configured by cfg. A cache directory that
+// cannot be used disables the disk tier instead of failing, since the mount
+// works without it.
+func New(s store.Store, cfg Config) (*Store, error) {
+	c := &Store{s: s, prefetchMax: prefetchMax}
+	if cfg.MaxDisk > 0 {
+		d, err := openDisk(cfg.Dir, cfg.MaxDisk)
+		if err != nil {
+			log.Printf("velafs: content cache directory unusable, caching in memory only: %v", err)
+		} else {
+			c.disk = d
+		}
+	}
+	indexTTL := fillIndexTTL
+	if cfg.MemoryTTL > 0 {
+		c.mem = cachev2.New[string, []byte](cfg.MemoryTTL, cachev2.WithMaxEntries(memoryEntries))
+		indexTTL = cfg.MemoryTTL
+	}
+	c.fills = cachev2.New[string, struct{}](indexTTL)
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	return c, nil
+}
+
+// Close cancels background downloads and waits for them to stop. The Store
+// must not be used afterwards.
+func (c *Store) Close() {
+	c.cancel()
+	c.wg.Wait()
+}
+
+// waitFills waits for the background downloads started so far.
+func (c *Store) waitFills() { c.wg.Wait() }
+
+// Stat implements store.Store by passing through.
+func (c *Store) Stat(ctx context.Context, p string) (store.Entry, error) {
+	return c.s.Stat(ctx, p)
+}
+
+// List implements store.Store by passing through.
+func (c *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
+	return c.s.List(ctx, dir)
+}
+
+// OpenAt implements store.Store. Content served from the cache has Version
+// equal to the entry's Digest, which is what the wrapped store reports for
+// the same bytes, so a handle may switch between cache and backend across
+// reopens.
+func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+	e, err := c.s.Stat(ctx, p)
+	if err != nil || e.Kind != store.KindFile || e.Digest == "" {
+		return c.s.OpenAt(ctx, p, off)
+	}
+	if ct, ok := c.cached(e.Digest, off); ok {
+		return ct, nil
+	}
+	ct, err := c.s.OpenAt(ctx, p, off)
+	if err == nil {
+		c.startFill(p, e)
+	}
+	return ct, err
+}
+
+// cached serves digest at off from memory or disk.
+func (c *Store) cached(digest string, off int64) (store.Content, bool) {
+	if c.mem != nil {
+		if b, ok := c.mem.Get(digest); ok {
+			return memContent(b, digest, off), true
+		}
+	}
+	if c.disk == nil {
+		return store.Content{}, false
+	}
+	f, err := c.disk.open(digest)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("velafs: content cache: %v", err)
+		}
+		// Evicted or removed after a completed fill: forget it so this miss
+		// refills. Only a completed one: Invalidate also detaches a fill in
+		// flight, and the next miss would start a second download.
+		if _, done := c.fills.Get(digest); done {
+			c.fills.Invalidate(digest)
+		}
+		return store.Content{}, false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return store.Content{}, false
+	}
+	if c.mem != nil && fi.Size() <= memoryMax {
+		b, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			return store.Content{}, false
+		}
+		c.mem.Set(digest, b)
+		return memContent(b, digest, off), true
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		f.Close()
+		return store.Content{}, false
+	}
+	return store.Content{ReadCloser: f, Version: digest, Size: fi.Size()}, true
+}
+
+// memContent serves b from off.
+func memContent(b []byte, digest string, off int64) store.Content {
+	off = min(max(off, 0), int64(len(b)))
+	return store.Content{ReadCloser: io.NopCloser(bytes.NewReader(b[off:])), Version: digest, Size: int64(len(b))}
+}
+
+// startFill downloads e in the background unless it is too large or there is
+// nowhere to keep it. Concurrent calls for one digest share one download.
+func (c *Store) startFill(p string, e store.Entry) {
+	if e.Size > c.prefetchMax || (c.disk == nil && (c.mem == nil || e.Size > memoryMax)) {
+		return
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.fills.GetOrSetContext(c.ctx, e.Digest, func(ctx context.Context) (struct{}, error) {
+			err := c.fill(ctx, p, e)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("velafs: content cache: filling %s: %v", p, err)
+			}
+			return struct{}{}, err
+		})
+	}()
+}
+
+// fill downloads p in full and stores it under e.Digest. Bytes that do not
+// match the digest, because p changed meanwhile, are discarded.
+func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
+	ct, err := c.s.OpenAt(ctx, p, 0)
+	if err != nil {
+		return err
+	}
+	defer ct.Close()
+	if c.mem == nil || e.Size > memoryMax {
+		return c.disk.put(e.Digest, ct)
+	}
+	b, err := io.ReadAll(io.LimitReader(ct, memoryMax+1))
+	if err != nil {
+		return err
+	}
+	if !matches(b, e.Digest) {
+		return errDigestMismatch
+	}
+	c.mem.Set(e.Digest, b)
+	if c.disk != nil {
+		return c.disk.put(e.Digest, bytes.NewReader(b))
+	}
+	return nil
+}
+
+// matches reports whether b hashes to digest.
+func matches(b []byte, digest string) bool {
+	h, ok := hexOf(digest)
+	sum := sha256.Sum256(b)
+	return ok && hex.EncodeToString(sum[:]) == h
+}
