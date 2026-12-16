@@ -25,6 +25,15 @@ const userAgent = "velafs/dev"
 // letting server changes show up within a few seconds.
 const defaultCacheTTL = 5 * time.Second
 
+// cacheTTLs splits the --cache-ttl budget between the listing cache and
+// the kernel caches. The two stack: an entry or a missing name read from a
+// listing just before it expires is cached by the kernel for its own TTL.
+// Splitting keeps the worst-case delay before a server change shows up at
+// about ttl instead of twice that.
+func cacheTTLs(ttl time.Duration) (listing, kernel time.Duration) {
+	return ttl / 2, ttl / 2
+}
+
 // newStore builds the store chain for a mount: the Vela adapter, wrapped in
 // the listing cache unless ttl is zero.
 func newStore(c *client.Client, ttl time.Duration, mountTime time.Time) store.Store {
@@ -92,11 +101,12 @@ func runMount(ctx context.Context, dir, url, key string, debug bool, cacheTTL ti
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
-	srv, err := fusefs.Mount(dir, newStore(c, cacheTTL, time.Now()), fusefs.Options{
+	listingTTL, kernelTTL := cacheTTLs(cacheTTL)
+	srv, err := fusefs.Mount(dir, newStore(c, listingTTL, time.Now()), fusefs.Options{
 		UID:      uint32(os.Getuid()),
 		GID:      uint32(os.Getgid()),
 		Debug:    debug,
-		CacheTTL: cacheTTL,
+		CacheTTL: kernelTTL,
 	})
 	if err != nil {
 		return fmt.Errorf("mount %s: %w", dir, err)

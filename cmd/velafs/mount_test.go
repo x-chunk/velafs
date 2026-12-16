@@ -72,3 +72,18 @@ func TestNewStoreBypassesCacheAtZero(t *testing.T) {
 		t.Error("newStore with ttl 5s is not the cache")
 	}
 }
+
+func TestCacheTTLBudget(t *testing.T) {
+	// The listing cache and the kernel caches stack: an answer read from a
+	// listing near its expiry is cached by the kernel again. Their TTLs must
+	// add up to at most --cache-ttl, or changes take up to twice as long.
+	for _, ttl := range []time.Duration{0, time.Nanosecond, time.Second, 5 * time.Second} {
+		listing, kernel := cacheTTLs(ttl)
+		if listing+kernel > ttl || listing < 0 || kernel < 0 {
+			t.Errorf("cacheTTLs(%v) = %v, %v; want non-negative, sum at most %v", ttl, listing, kernel, ttl)
+		}
+		if ttl >= time.Second && (listing == 0 || kernel == 0) {
+			t.Errorf("cacheTTLs(%v) = %v, %v; want both layers enabled", ttl, listing, kernel)
+		}
+	}
+}

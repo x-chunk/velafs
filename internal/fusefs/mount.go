@@ -16,9 +16,9 @@ type Options struct {
 	// Debug logs every FUSE request and reply.
 	Debug bool
 	// CacheTTL is how long the kernel caches attributes, directory entries
-	// and missing names. velafs has no invalidation, so changes on the
-	// server become visible within about this delay. Zero disables kernel
-	// caching.
+	// and missing names. There is no invalidation, so a change on the
+	// server becomes visible after this delay plus however long the store
+	// itself caches. Zero disables kernel caching.
 	CacheTTL time.Duration
 }
 

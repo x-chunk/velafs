@@ -33,7 +33,7 @@ unreachable server fails at startup instead of as I/O errors later.
 | --- | --- | --- |
 | `--url` | `$VELA_URL` | Vela server URL, `http://` or `https://`. |
 | `--debug` | off | Log every FUSE request and reply to stderr. |
-| `--cache-ttl` | `5s` | How long directory listings, attributes and missing names are cached. Changes on the server show up after at most this delay. `0` disables all caching; negative values are rejected. |
+| `--cache-ttl` | `5s` | Freshness budget for all caches: changes on the server show up after at most about this delay. It is split in half between the listing cache and the kernel's attribute, entry and missing-name caches, because the two stack. `0` disables all caching; negative values are rejected. |
 
 ## Environment variables
 

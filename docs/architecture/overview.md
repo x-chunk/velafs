@@ -59,7 +59,7 @@ The boundary between the filesystem and the backend.
 ### internal/store/cache
 
 A `Store` decorator, backed by `go.xchunk.org/cache/v2`, that caches `List`
-results per directory for the cache TTL (at most 1024 directories).
+results per directory for half of `--cache-ttl` (at most 1024 directories).
 
 - `Stat` of a path whose parent has a fresh listing is answered from it: the
   entry, or `ErrNotExist` when the name is missing. Since a directory view
@@ -69,7 +69,8 @@ results per directory for the cache TTL (at most 1024 directories).
   a listing, so a path walk does not list every directory on the way.
 - Concurrent `List` calls for one directory share a single request. Errors are
   not cached. `Open` passes through.
-- There is no invalidation: a change on the server is visible after the TTL.
+- There is no invalidation: a change on the server is visible once both the
+  listing and the kernel caches expire, within about `--cache-ttl`.
 
 ### internal/store/vela
 
@@ -101,9 +102,11 @@ The go-fuse v2 (`fs` package) node tree.
 - Attributes: owner is the user who mounted the filesystem; mode is `0444` for
   files, `0555` for directories and `0777` for symlinks. Vela visibility does
   not affect modes.
-- The kernel caches attributes, entries and missing names for the cache TTL
-  (`--cache-ttl`, default 5 s; `0` disables all caching, including the
-  listing cache).
+- The kernel caches attributes, entries and missing names. `--cache-ttl`
+  (default 5 s) is split in half between these kernel caches and the listing
+  cache, because the two stack: an answer read from a listing just before it
+  expires is cached by the kernel again. A change on the server therefore
+  shows up within about `--cache-ttl`. `0` disables all caching.
 - All store errors map to errno in one place: `ErrNotExist` to `ENOENT`,
   `ErrPermission` to `EACCES`, `ErrUnavailable` and anything else to `EIO`.
 
