@@ -238,3 +238,83 @@ func TestCloseCancelsFills(t *testing.T) {
 		t.Fatal("Close did not return while a fill was blocked")
 	}
 }
+
+// Fills are capped so that opening many files does not start as many full
+// downloads at once.
+func TestFillsAreBounded(t *testing.T) {
+	files := map[string]string{}
+	for i := range 3 * maxFills {
+		files[string(rune('a'+i))] = strings.Repeat(string(rune('a'+i)), 10)
+	}
+	c, b := newTestCache(t, files)
+	b.gate = make(chan struct{})
+	for p := range files {
+		ct, err := c.OpenAt(context.Background(), p, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct.Close()
+	}
+	misses := int64(len(files))
+	deadline := time.Now().Add(5 * time.Second)
+	for b.opens.Load() < misses+maxFills && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := b.opens.Load() - misses; n != maxFills {
+		t.Fatalf("%d fills in flight, want %d", n, maxFills)
+	}
+	close(b.gate)
+	c.waitFills()
+}
+
+// sizeLiar lists a 10-byte file but serves a stream that never ends, as a
+// stale listing for a file that grew would.
+type sizeLiar struct {
+	store.Store
+	size int64 // reported Content.Size
+	read atomic.Int64
+}
+
+func (s *sizeLiar) Stat(ctx context.Context, p string) (store.Entry, error) {
+	return store.Entry{Name: p, Kind: store.KindFile, Size: 10, Digest: digestOf("0123456789")}, nil
+}
+
+func (s *sizeLiar) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+	return store.Content{ReadCloser: io.NopCloser(countingZeros{&s.read}), Version: "v", Size: s.size}, nil
+}
+
+type countingZeros struct{ n *atomic.Int64 }
+
+func (z countingZeros) Read(p []byte) (int, error) {
+	clear(p)
+	z.n.Add(int64(len(p)))
+	return len(p), nil
+}
+
+func TestFillStopsAtListedSize(t *testing.T) {
+	for _, size := range []int64{-1, 1 << 40} {
+		s := &sizeLiar{size: size}
+		c, err := New(s, Config{Dir: t.TempDir(), MaxDisk: 1 << 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct, err := c.OpenAt(context.Background(), "f", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct.Close()
+		done := make(chan struct{})
+		go func() { c.waitFills(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			c.Close()
+			t.Fatalf("size %d: fill kept reading (%d bytes)", size, s.read.Load())
+		}
+		if n := s.read.Load(); n > 11 {
+			t.Fatalf("size %d: fill read %d bytes of a 10-byte file", size, n)
+		}
+		c.Close()
+	}
+}

@@ -33,8 +33,10 @@ Options considered:
   `velafs`, limited by `--content-cache-size`, default 1 GiB, least recently
   used evicted first).
 - On a miss it streams from the backend and downloads files up to 64 MiB in
-  full in the background, once per digest however many opens miss. Bytes are
-  stored only if they hash to the digest.
+  full in the background, once per digest however many opens miss, at most
+  four downloads at a time (a miss beyond that is not filled). A download
+  stops one byte past the listed size, and its bytes are stored only if they
+  hash to the digest.
 - The cache is on by default; `--content-cache-size 0` turns it off.
 - Vela's `"sha256:<hex>"` ETag is unquoted to the digest form, so a stream
   from the cache and one from Vela report the same version.
@@ -45,7 +47,8 @@ Options considered:
   fresh. Freshness stays the listing's: a changed file is seen once the
   listing expires, as for metadata, and cached bytes are never stale.
 - Opening a file only to sniff its type downloads all of it if it is at most
-  64 MiB: more traffic for fewer round trips.
+  64 MiB: more traffic for fewer round trips. Reading a file in full on its
+  first open downloads it twice, once for the read and once for the fill.
 - Copies of private files live on disk, mode 0600 in 0700 directories.
 - Files without a digest (none today in Vela) are never cached. Files over
   64 MiB are never cached.

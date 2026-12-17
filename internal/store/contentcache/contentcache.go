@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -36,7 +37,13 @@ const (
 	// fillIndexTTL is how long a completed fill is remembered when the
 	// memory tier is disabled.
 	fillIndexTTL = time.Minute
+	// maxFills bounds the background downloads in flight. A miss beyond it
+	// is not filled; a later open of the file tries again.
+	maxFills = 4
 )
+
+// errBusy reports a fill skipped because maxFills are in flight.
+var errBusy = errors.New("too many fills in flight")
 
 // Config configures a Store.
 type Config struct {
@@ -67,6 +74,7 @@ type Store struct {
 	// fills makes downloads single-flight per digest and remembers which
 	// ones completed.
 	fills *cachev2.Cache[string, struct{}]
+	slots chan struct{} // one token per fill in flight
 
 	prefetchMax int64 // a field so tests can lower it
 
@@ -79,7 +87,7 @@ type Store struct {
 // cannot be used disables the disk tier instead of failing, since the mount
 // works without it.
 func New(s store.Store, cfg Config) (*Store, error) {
-	c := &Store{s: s, prefetchMax: prefetchMax}
+	c := &Store{s: s, prefetchMax: prefetchMax, slots: make(chan struct{}, maxFills)}
 	if cfg.MaxDisk > 0 {
 		d, err := openDisk(cfg.Dir, cfg.MaxDisk)
 		if err != nil {
@@ -197,6 +205,12 @@ func (c *Store) startFill(p string, e store.Entry) {
 	go func() {
 		defer c.wg.Done()
 		c.fills.GetOrSetContext(c.ctx, e.Digest, func(ctx context.Context) (struct{}, error) {
+			select {
+			case c.slots <- struct{}{}:
+				defer func() { <-c.slots }()
+			default:
+				return struct{}{}, errBusy // not cached: a later miss retries
+			}
 			err := c.fill(ctx, p, e)
 			if err != nil && ctx.Err() == nil {
 				log.Printf("velafs: content cache: filling %s: %v", p, err)
@@ -207,15 +221,19 @@ func (c *Store) startFill(p string, e store.Entry) {
 }
 
 // fill downloads p in full and stores it under e.Digest. Bytes that do not
-// match the digest, because p changed meanwhile, are discarded.
+// match the digest, because p changed meanwhile, are discarded; reading
+// stops one byte past e.Size, so a file that grew costs no more than that.
 func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
 	ct, err := c.s.OpenAt(ctx, p, 0)
 	if err != nil {
 		return err
 	}
 	defer ct.Close()
+	if ct.Size >= 0 && ct.Size != e.Size {
+		return fmt.Errorf("%w: size %d, listed %d", errDigestMismatch, ct.Size, e.Size)
+	}
 	if c.mem == nil || e.Size > memoryMax {
-		return c.disk.put(e.Digest, ct)
+		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1))
 	}
 	b, err := io.ReadAll(io.LimitReader(ct, memoryMax+1))
 	if err != nil {

@@ -93,8 +93,11 @@ keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
 - On a miss the read streams from the backend, and a file up to 64 MiB is
   downloaded in full in the background. Concurrent misses on one digest share
   one download (`cache/v2` single-flight), which also remembers completed
-  fills. Bytes are stored only if their SHA-256 equals the digest, so a file
-  changed during the download is discarded and fetched again next time.
+  fills. At most four downloads run at once; a miss beyond that is not
+  filled, and a later open tries again. A download stops one byte past the
+  listed size, and bytes are stored only if their SHA-256 equals the digest,
+  so a file changed during the download is discarded and fetched again next
+  time.
 - A hit reports `Version` equal to the digest, which is also the version Vela
   reports for those bytes, so a handle may reopen across cache and backend.
 - Cache failures never fail a read: an unusable directory disables the disk
