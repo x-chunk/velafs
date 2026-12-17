@@ -22,6 +22,7 @@ type backend struct {
 	opens      atomic.Int64
 	gate       chan struct{} // nil: reads never block
 	hideDigest bool
+	version    string // if set, replaces every stream's version, as R2 redirect does
 }
 
 func (b *backend) Stat(ctx context.Context, p string) (store.Entry, error) {
@@ -35,6 +36,9 @@ func (b *backend) Stat(ctx context.Context, p string) (store.Entry, error) {
 func (b *backend) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
 	b.opens.Add(1)
 	c, err := b.Store.OpenAt(ctx, p, off)
+	if err == nil && b.version != "" {
+		c.Version = b.version
+	}
 	if err != nil || b.gate == nil {
 		return c, err
 	}
@@ -236,6 +240,29 @@ func TestCloseCancelsFills(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return while a fill was blocked")
+	}
+}
+
+// On deployments where the backend's version is not the digest (R2
+// redirect, nginx accel), a hit must report the version the backend gave
+// for the same bytes, or a handle reopening across a fill fails with EIO.
+func TestHitKeepsBackendVersion(t *testing.T) {
+	big := strings.Repeat("v", memoryMax+1)
+	for name, content := range map[string]string{"memory": "0123456789", "disk": big} {
+		t.Run(name, func(t *testing.T) {
+			c, b := newTestCache(t, map[string]string{"a": content})
+			b.version = `"r2-etag"`
+			_, v1 := read(t, c, "a", 0) // backend
+			c.waitFills()
+			before := b.opens.Load()
+			_, v2 := read(t, c, "a", 2)
+			if b.opens.Load() != before {
+				t.Fatal("second open was not a cache hit")
+			}
+			if v1 != v2 {
+				t.Fatalf("hit version %q, backend version %q", v2, v1)
+			}
+		})
 	}
 }
 

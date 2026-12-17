@@ -18,6 +18,11 @@ answers content requests with a redirect to a short-lived presigned R2 URL.
   versions are an R2 ETag and a `"sha256:..."` ETag, which never match: the
   read fails with `EIO` although the content did not change. Rare, but
   specific to this mode.
+- **Content cache:** a hit reports the R2 ETag a fill saw for the same
+  bytes, so reopens across cache and backend pass the check. A blob filled
+  by an earlier run of velafs has no recorded ETag and reports its digest: a
+  handle opened on it fails with `EIO` if the blob is evicted while the
+  handle still needs to reopen.
 - **Latency:** each content request costs the round trip to velad for the
   redirect plus R2's time to first byte, on a separate connection to the R2
   origin. Clients must be able to reach the S3 origin directly.

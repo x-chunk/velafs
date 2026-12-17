@@ -100,8 +100,13 @@ keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
   listed size, and bytes are stored only if their SHA-256 equals the digest,
   so a file changed during the download is discarded and fetched again next
   time.
-- A hit reports `Version` equal to the digest, which is also the version Vela
-  reports for those bytes, so a handle may reopen across cache and backend.
+- A hit reports the version the backend gave when the bytes were filled:
+  the digest itself where Vela serves the bytes, R2's or nginx's ETag
+  otherwise (remembered in memory for a day). A handle may therefore reopen
+  across cache and backend. A blob filled by an earlier run has no recorded
+  version and reports the digest; on R2 redirect, a handle opened on such a
+  blob fails with `EIO` if the blob is evicted and the read must reopen on
+  the backend.
 - Cache failures never fail a read: an unusable directory disables the disk
   tier with a log line, a failed fill is logged and retried on a later miss.
   Several mounts may share a directory: blobs are published by rename, and

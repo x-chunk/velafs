@@ -40,6 +40,10 @@ const (
 	// maxFills bounds the background downloads in flight. A miss beyond it
 	// is not filled; a later open of the file tries again.
 	maxFills = 4
+	// versionTTL and versionEntries bound how long and how many backend
+	// versions are remembered; see Store.versions.
+	versionTTL     = 24 * time.Hour
+	versionEntries = 1 << 16
 )
 
 // errBusy reports a fill skipped because maxFills are in flight.
@@ -74,7 +78,12 @@ type Store struct {
 	// fills makes downloads single-flight per digest and remembers which
 	// ones completed.
 	fills *cachev2.Cache[string, struct{}]
-	slots chan struct{} // one token per fill in flight
+	// versions maps a digest to the version the wrapped store reported for
+	// bytes a fill verified against it, when that version is not the digest
+	// itself (R2 redirect, nginx accel). Hits report it, so a handle that
+	// started on the backend can reopen on the cache and back.
+	versions *cachev2.Cache[string, string]
+	slots    chan struct{} // one token per fill in flight
 
 	prefetchMax int64 // a field so tests can lower it
 
@@ -87,7 +96,12 @@ type Store struct {
 // cannot be used disables the disk tier instead of failing, since the mount
 // works without it.
 func New(s store.Store, cfg Config) (*Store, error) {
-	c := &Store{s: s, prefetchMax: prefetchMax, slots: make(chan struct{}, maxFills)}
+	c := &Store{
+		s:           s,
+		prefetchMax: prefetchMax,
+		versions:    cachev2.New[string, string](versionTTL, cachev2.WithMaxEntries(versionEntries)),
+		slots:       make(chan struct{}, maxFills),
+	}
 	if cfg.MaxDisk > 0 {
 		d, err := openDisk(cfg.Dir, cfg.MaxDisk)
 		if err != nil {
@@ -126,10 +140,10 @@ func (c *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 	return c.s.List(ctx, dir)
 }
 
-// OpenAt implements store.Store. Content served from the cache has Version
-// equal to the entry's Digest, which is what the wrapped store reports for
-// the same bytes, so a handle may switch between cache and backend across
-// reopens.
+// OpenAt implements store.Store. Content served from the cache has the
+// version the wrapped store reported when the bytes were filled, which is
+// the entry's Digest on deployments that serve Vela's own ETag, so a handle
+// may switch between cache and backend across reopens.
 func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
 	e, err := c.s.Stat(ctx, p)
 	if err != nil || e.Kind != store.KindFile || e.Digest == "" {
@@ -149,7 +163,7 @@ func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content,
 func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 	if c.mem != nil {
 		if b, ok := c.mem.Get(digest); ok {
-			return memContent(b, digest, off), true
+			return c.memContent(b, digest, off), true
 		}
 	}
 	if c.disk == nil {
@@ -180,19 +194,31 @@ func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 			return store.Content{}, false
 		}
 		c.mem.Set(digest, b)
-		return memContent(b, digest, off), true
+		return c.memContent(b, digest, off), true
 	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		f.Close()
 		return store.Content{}, false
 	}
-	return store.Content{ReadCloser: f, Version: digest, Size: fi.Size()}, true
+	return store.Content{ReadCloser: f, Version: c.version(digest), Size: fi.Size()}, true
 }
 
 // memContent serves b from off.
-func memContent(b []byte, digest string, off int64) store.Content {
+func (c *Store) memContent(b []byte, digest string, off int64) store.Content {
 	off = min(max(off, 0), int64(len(b)))
-	return store.Content{ReadCloser: io.NopCloser(bytes.NewReader(b[off:])), Version: digest, Size: int64(len(b))}
+	return store.Content{ReadCloser: io.NopCloser(bytes.NewReader(b[off:])), Version: c.version(digest), Size: int64(len(b))}
+}
+
+// version returns the version to report for cached bytes of digest: the
+// wrapped store's version if a fill recorded one, else the digest. A blob
+// filled before this process started has no record; on deployments whose
+// versions are not digests, a handle that started on it fails to reopen on
+// the backend, which only happens if the blob is evicted meanwhile.
+func (c *Store) version(digest string) string {
+	if v, ok := c.versions.Get(digest); ok {
+		return v
+	}
+	return digest
 }
 
 // startFill downloads e in the background unless it is too large or there is
@@ -232,8 +258,15 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
 	if ct.Size >= 0 && ct.Size != e.Size {
 		return fmt.Errorf("%w: size %d, listed %d", errDigestMismatch, ct.Size, e.Size)
 	}
+	// Recorded only once the bytes are verified: a version paired with the
+	// wrong digest would let a handle splice two versions of a file.
+	verified := func() {
+		if ct.Version != "" && ct.Version != e.Digest {
+			c.versions.Set(e.Digest, ct.Version)
+		}
+	}
 	if c.mem == nil || e.Size > memoryMax {
-		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1))
+		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1), verified)
 	}
 	b, err := io.ReadAll(io.LimitReader(ct, memoryMax+1))
 	if err != nil {
@@ -242,9 +275,10 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
 	if !matches(b, e.Digest) {
 		return errDigestMismatch
 	}
+	verified()
 	c.mem.Set(e.Digest, b)
 	if c.disk != nil {
-		return c.disk.put(e.Digest, bytes.NewReader(b))
+		return c.disk.put(e.Digest, bytes.NewReader(b), nil)
 	}
 	return nil
 }

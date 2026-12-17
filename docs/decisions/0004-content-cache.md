@@ -39,7 +39,9 @@ Options considered:
   hash to the digest.
 - The cache is on by default; `--content-cache-size 0` turns it off.
 - Vela's `"sha256:<hex>"` ETag is unquoted to the digest form, so a stream
-  from the cache and one from Vela report the same version.
+  from the cache and one from Vela report the same version. Where the backend
+  reports another version (R2 redirect, nginx accel), a fill records it once
+  the bytes are verified and hits report it instead.
 
 ## Consequences
 

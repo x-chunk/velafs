@@ -31,7 +31,7 @@ func newTestDisk(t *testing.T, max int64) (*disk, string) {
 
 func mustPut(t *testing.T, d *disk, content string) {
 	t.Helper()
-	if err := d.put(digestOf(content), strings.NewReader(content)); err != nil {
+	if err := d.put(digestOf(content), strings.NewReader(content), nil); err != nil {
 		t.Fatalf("put(%q): %v", content, err)
 	}
 }
@@ -83,7 +83,7 @@ func TestPutThenOpen(t *testing.T) {
 
 func TestFillDiscardsMismatchedDigest(t *testing.T) {
 	d, dir := newTestDisk(t, 1<<20)
-	if err := d.put(digestOf("world"), strings.NewReader("hello")); !errors.Is(err, errDigestMismatch) {
+	if err := d.put(digestOf("world"), strings.NewReader("hello"), nil); !errors.Is(err, errDigestMismatch) {
 		t.Fatalf("put error = %v, want errDigestMismatch", err)
 	}
 	if _, err := d.open(digestOf("world")); !errors.Is(err, fs.ErrNotExist) {
@@ -153,7 +153,7 @@ func TestOpenDiskRemovesStaleTemp(t *testing.T) {
 func TestPutRejectsBadDigest(t *testing.T) {
 	d, _ := newTestDisk(t, 1<<20)
 	for _, dg := range []string{"md5:x", "sha256:XYZ", "sha256:../../etc", ""} {
-		if err := d.put(dg, strings.NewReader("x")); err == nil {
+		if err := d.put(dg, strings.NewReader("x"), nil); err == nil {
 			t.Errorf("put(%q) succeeded", dg)
 		}
 		if _, err := d.open(dg); !errors.Is(err, fs.ErrNotExist) {

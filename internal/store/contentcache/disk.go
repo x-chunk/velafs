@@ -112,9 +112,10 @@ func (d *disk) open(digest string) (*os.File, error) {
 
 // put stores the content read from r under digest. It hashes while writing a
 // temporary file and publishes it only if the hash equals digest, returning
-// errDigestMismatch otherwise. A blob larger than the disk limit is not kept.
-// put then evicts blobs if the total exceeds the limit.
-func (d *disk) put(digest string, r io.Reader) error {
+// errDigestMismatch otherwise. verified, if not nil, is called once the hash
+// matched and before the blob becomes visible. A blob larger than the disk
+// limit is not kept. put then evicts blobs if the total exceeds the limit.
+func (d *disk) put(digest string, r io.Reader, verified func()) error {
 	want, ok := hexOf(digest)
 	if !ok {
 		return fmt.Errorf("unsupported digest %q", digest)
@@ -134,6 +135,9 @@ func (d *disk) put(digest string, r io.Reader) error {
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
 		return errDigestMismatch
+	}
+	if verified != nil {
+		verified()
 	}
 	if n > d.max {
 		return nil
