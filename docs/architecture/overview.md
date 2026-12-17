@@ -90,6 +90,8 @@ keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
   `--cache-ttl`. Disk tier: `<dir>/blobs/<2 hex>/<64 hex>`, mode 0600 in 0700
   directories, total size bounded by `--content-cache-size`, least recently
   opened blobs evicted first (by mtime, which a hit refreshes).
+  The disk tier keeps a running total of blob sizes, scanned at startup,
+  and rescans the directory only when a put takes it over the limit.
 - On a miss the read streams from the backend, and a file up to 64 MiB is
   downloaded in full in the background. Concurrent misses on one digest share
   one download (`cache/v2` single-flight), which also remembers completed

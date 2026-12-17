@@ -33,7 +33,10 @@ var errDigestMismatch = errors.New("content does not match its digest")
 type disk struct {
 	dir string
 	max int64
-	mu  sync.Mutex // serializes eviction within the process
+	mu  sync.Mutex // guards the fields below and serializes eviction
+
+	total int64 // bytes in blobs/, as of the last scan plus later puts
+	scans int   // number of scans of blobs/, for tests
 }
 
 // openDisk prepares dir for use as a disk tier limited to max bytes. It
@@ -60,6 +63,11 @@ func openDisk(dir string, max int64) (*disk, error) {
 		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > staleTemp {
 			os.Remove(filepath.Join(dir, "tmp", e.Name()))
 		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.scan(nil); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -105,7 +113,7 @@ func (d *disk) open(digest string) (*os.File, error) {
 // put stores the content read from r under digest. It hashes while writing a
 // temporary file and publishes it only if the hash equals digest, returning
 // errDigestMismatch otherwise. A blob larger than the disk limit is not kept.
-// put then evicts blobs until the total fits the limit.
+// put then evicts blobs if the total exceeds the limit.
 func (d *disk) put(digest string, r io.Reader) error {
 	want, ok := hexOf(digest)
 	if !ok {
@@ -134,23 +142,34 @@ func (d *disk) put(digest string, r io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err = os.Stat(p)
+	existed := err == nil
 	if err := os.Rename(tmp.Name(), p); err != nil {
 		return err
+	}
+	if !existed {
+		d.total += n
+	}
+	if d.total <= d.max {
+		return nil
 	}
 	return d.evict()
 }
 
-// evict removes the least recently used blobs until their total size is at
-// most d.max. Blobs removed concurrently by another process are skipped.
-func (d *disk) evict() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	type blob struct {
-		path  string
-		size  int64
-		mtime time.Time
-	}
-	var blobs []blob
+// blob is a cached file as seen by a scan.
+type blob struct {
+	path  string
+	size  int64
+	mtime time.Time
+}
+
+// scan recomputes d.total from the files in blobs/, picking up blobs added
+// or removed by other processes, and appends each blob to *blobs if blobs is
+// not nil. d.mu must be held.
+func (d *disk) scan(blobs *[]blob) error {
+	d.scans++
 	var total int64
 	err := filepath.WalkDir(filepath.Join(d.dir, "blobs"), func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -166,22 +185,37 @@ func (d *disk) evict() error {
 		if err != nil {
 			return nil // removed since the directory was read
 		}
-		blobs = append(blobs, blob{p, fi.Size(), fi.ModTime()})
+		if blobs != nil {
+			*blobs = append(*blobs, blob{p, fi.Size(), fi.ModTime()})
+		}
 		total += fi.Size()
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	d.total = total
+	return nil
+}
+
+// evict removes the least recently used blobs until their total size is at
+// most d.max. It rescans first, since the running total may be off by what
+// other processes did. Blobs removed concurrently are skipped. d.mu must be
+// held.
+func (d *disk) evict() error {
+	var blobs []blob
+	if err := d.scan(&blobs); err != nil {
+		return err
+	}
 	sort.Slice(blobs, func(i, j int) bool { return blobs[i].mtime.Before(blobs[j].mtime) })
 	for _, b := range blobs {
-		if total <= d.max {
+		if d.total <= d.max {
 			break
 		}
 		if err := os.Remove(b.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		total -= b.size
+		d.total -= b.size
 	}
 	return nil
 }

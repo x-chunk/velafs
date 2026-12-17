@@ -161,3 +161,26 @@ func TestPutRejectsBadDigest(t *testing.T) {
 		}
 	}
 }
+
+// A put below the limit must not rescan the cache: with many blobs that
+// would make every fill cost a walk of the whole directory.
+func TestPutBelowLimitDoesNotScan(t *testing.T) {
+	d, dir := newTestDisk(t, 1<<20)
+	mustPut(t, d, "AAAAAA")
+	mustPut(t, d, "AAAAAA") // already cached: not counted twice
+	mustPut(t, d, "BBBBBB")
+	if d.scans != 1 || d.total != 12 {
+		t.Fatalf("scans = %d, total = %d; want 1 scan (openDisk) and 12 bytes", d.scans, d.total)
+	}
+	// Blobs written by an earlier run count against a smaller limit.
+	d2, err := openDisk(dir, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age(t, d2, "AAAAAA", time.Hour)
+	age(t, d2, "BBBBBB", time.Hour)
+	mustPut(t, d2, "CCCCCC")
+	if !has(t, d2, "CCCCCC") || has(t, d2, "AAAAAA") && has(t, d2, "BBBBBB") {
+		t.Fatal("blobs from an earlier run were not evicted")
+	}
+}
