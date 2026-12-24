@@ -29,3 +29,7 @@ mkdir -p ~/vela
 
 See [docs/reference/configuration.md](docs/reference/configuration.md) for all
 flags and environment variables.
+
+## License
+
+MIT, the same as Vela. See [LICENSE](LICENSE).
