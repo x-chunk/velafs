@@ -1,8 +1,10 @@
 package contentcache
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -427,5 +429,28 @@ func TestSlowFillCompletes(t *testing.T) {
 	c.waitFills()
 	if _, ok := c.mem.Get(digestOf("0123456789")); !ok {
 		t.Fatal("a slow but steady fill was aborted")
+	}
+}
+
+// A cache directory that became unreadable fails every open of every file.
+func TestBlobOpenErrorsAreLoggedOnce(t *testing.T) {
+	c, _ := newTestCache(t, map[string]string{"a": "hello"})
+	// A symlink loop makes opening a blob fail with something other than
+	// ErrNotExist, also when the tests run as root.
+	blob := c.disk.blobPath(digestOf("hello"))
+	os.MkdirAll(filepath.Dir(blob), 0o700)
+	if err := os.Symlink(blob, blob); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	for range 5 {
+		if _, ok := c.cached(digestOf("hello"), 0); ok {
+			t.Fatal("hit on an unreadable blob")
+		}
+	}
+	if n := strings.Count(buf.String(), "\n"); n != 1 {
+		t.Fatalf("logged %d lines, want 1:\n%s", n, buf.String())
 	}
 }

@@ -45,6 +45,9 @@ const (
 	// a byte. It exceeds the HTTP client's own timeouts for connecting and
 	// for response headers, which give clearer errors.
 	stallTimeout = time.Minute
+	// openErrInterval is the shortest time between two log lines about blobs
+	// that cannot be opened. The cause usually affects every blob.
+	openErrInterval = time.Minute
 	// versionTTL and versionEntries bound how long and how many backend
 	// versions are remembered; see Store.versions.
 	versionTTL     = 24 * time.Hour
@@ -105,6 +108,8 @@ type Store struct {
 	mu      sync.Mutex // guards the fields below and orders wg.Add before Close's Wait
 	closed  bool
 	copying map[string]struct{} // digests a copier is caching
+	// openErrAt is when a failure to open a blob was last logged.
+	openErrAt time.Time
 }
 
 // New returns a Store over s configured by cfg. A cache directory that
@@ -196,7 +201,7 @@ func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 	f, err := c.disk.open(digest)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("velafs: content cache: %v", err)
+			c.logOpenErr(err)
 		}
 		// Evicted or removed after a completed fill: forget it so this miss
 		// refills. Only a completed one: Invalidate also detaches a fill in
@@ -225,6 +230,17 @@ func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 		return store.Content{}, false
 	}
 	return store.Content{ReadCloser: f, Version: c.version(digest), Size: fi.Size()}, true
+}
+
+// logOpenErr logs a failure to open a blob, at most once per
+// openErrInterval.
+func (c *Store) logOpenErr(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := time.Now(); now.Sub(c.openErrAt) >= openErrInterval {
+		c.openErrAt = now
+		log.Printf("velafs: content cache: %v (further errors like this are not logged for %v)", err, openErrInterval)
+	}
 }
 
 // memContent serves b from off.
