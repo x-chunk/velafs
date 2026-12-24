@@ -71,8 +71,10 @@ results per directory for half of `--cache-ttl` (at most 1024 directories).
   entry, or `ErrNotExist` when the name is missing. Since a directory view
   looks up every entry it lists, this turns one request per entry into one
   per directory, and removes the second request directories needed.
-- `Stat` without a fresh parent listing goes to the backend and does not fetch
-  a listing, so a path walk does not list every directory on the way.
+- Without a fresh parent listing, `Stat` of a path seen as a directory before
+  lists that directory: one request, which also answers what follows in it.
+  Directories of more than 200 entries and all other paths go to the backend.
+  See [ADR 0006](../decisions/0006-confirm-directories-by-listing.md).
 - Concurrent `List` calls for one directory share a single request. Errors are
   not cached. `OpenAt` passes through.
 - There is no invalidation: a change on the server is visible once both the

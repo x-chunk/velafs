@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -168,4 +169,85 @@ func TestNewPanicsOnNonPositiveTTL(t *testing.T) {
 		}
 	}()
 	New(storetest.NewMem(), 0)
+}
+
+// expire moves the clock past the listing TTL.
+func expire(clk *fakeClock) { clk.advance(ttl + 10*time.Millisecond) }
+
+func wantCalls(t *testing.T, cs *countingStore, stats, lists int32) {
+	t.Helper()
+	if s, l := cs.stats.Load(), cs.lists.Load(); s != stats || l != lists {
+		t.Fatalf("backend Stat %d, List %d; want %d, %d", s, l, stats, lists)
+	}
+}
+
+// Opening docs/sub again after a pause looks up docs and docs/sub and then
+// lists docs/sub. The listings answer the lookups.
+func TestKnownDirsAreConfirmedByListing(t *testing.T) {
+	c, cs, clk := newTestCache(t)
+	c.List(ctx, "")
+	c.List(ctx, "docs")
+	expire(clk)
+	cs.lists.Store(0)
+	for _, p := range []string{"docs", "docs/sub"} {
+		if e, err := c.Stat(ctx, p); err != nil || e.Kind != store.KindDir || e.Path != p {
+			t.Fatalf("Stat(%s) = %+v, %v", p, e, err)
+		}
+	}
+	if es, err := c.List(ctx, "docs/sub"); err != nil || len(es) != 1 {
+		t.Fatalf("List(docs/sub) = %v, %v", es, err)
+	}
+	wantCalls(t, cs, 0, 2)
+}
+
+func TestDirLearnedFromStat(t *testing.T) {
+	c, cs, _ := newTestCache(t)
+	c.Stat(ctx, "docs")
+	wantCalls(t, cs, 1, 0)
+	if e, err := c.Stat(ctx, "docs"); err != nil || e.Kind != store.KindDir {
+		t.Fatalf("Stat(docs) = %+v, %v", e, err)
+	}
+	wantCalls(t, cs, 1, 1)
+}
+
+func TestKnownDirReplacedOrRemoved(t *testing.T) {
+	c, cs, clk := newTestCache(t)
+	c.List(ctx, "")
+	expire(clk)
+	cs.Mem = storetest.NewMem()
+	cs.File("docs", "now a file")
+	if e, err := c.Stat(ctx, "docs"); err != nil || e.Kind != store.KindFile {
+		t.Fatalf("Stat of a directory replaced by a file = %+v, %v", e, err)
+	}
+	cs.Mem = storetest.NewMem()
+	expire(clk)
+	if _, err := c.Stat(ctx, "docs"); !errors.Is(err, store.ErrNotExist) {
+		t.Fatalf("Stat of a removed directory: %v, want ErrNotExist", err)
+	}
+}
+
+// Listing a directory of several pages costs more than a backend Stat.
+func TestLargeKnownDirIsNotListedByStat(t *testing.T) {
+	c, cs, clk := newTestCache(t)
+	for i := range maxConfirm + 1 {
+		cs.File(fmt.Sprintf("big/%d", i), "x")
+	}
+	c.List(ctx, "")
+	c.List(ctx, "big")
+	expire(clk)
+	wantCalls(t, cs, 0, 2)
+	if e, err := c.Stat(ctx, "big"); err != nil || e.Kind != store.KindDir {
+		t.Fatalf("Stat(big) = %+v, %v", e, err)
+	}
+	wantCalls(t, cs, 1, 2)
+}
+
+func TestKnownDirReportsBackendFailure(t *testing.T) {
+	c, cs, clk := newTestCache(t)
+	c.List(ctx, "")
+	expire(clk)
+	cs.failList.Store(true)
+	if _, err := c.Stat(ctx, "docs"); !errors.Is(err, errDown) {
+		t.Fatalf("Stat error = %v, want errDown", err)
+	}
 }
