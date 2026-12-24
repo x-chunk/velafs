@@ -84,7 +84,7 @@ func pattern(n int) string {
 func TestHandleSmallGapSkips(t *testing.T) {
 	data := pattern(2 << 20)
 	h, os := newOffsetHandle(t, data)
-	readAt(t, h, 0, 3)
+	readAt(t, h, 0, store.HeadSize+1) // a shorter read would open only the head
 	if got := readAt(t, h, 100<<10, 4); got != data[100<<10:100<<10+4] {
 		t.Errorf("read at 100 KiB = %q", got)
 	}

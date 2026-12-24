@@ -19,6 +19,10 @@ import (
 // stream. A read up to maxSkip ahead of the stream discards the gap; a read
 // behind it, or further ahead, reopens the stream at the requested offset.
 //
+// A first read at the start that fits in store.HeadSize asks only for that
+// much, because it is often all a program wants, as when it detects the type
+// of a file. If it reads on, the rest of the file is opened.
+//
 // The kernel may issue reads on one handle concurrently, so all state is
 // guarded by mu and reads are served one at a time. The stream's context is
 // separate (cmu) so that an interrupt or Release can abort a read that is
@@ -34,6 +38,7 @@ type handle struct {
 	mu     sync.Mutex
 	stream *store.Content // nil until the first read or after a failure
 	offset int64          // position of stream
+	limit  int64          // where stream may end before the file does; 0: nowhere
 	first  *store.Content // version seen by the first open; nil before it
 }
 
@@ -76,11 +81,16 @@ func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadRes
 
 // read serves one read. Callers hold mu.
 func (h *handle) read(dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	if h.stream != nil && (off < h.offset || off-h.offset > maxSkip) {
+	end := off + int64(len(dest))
+	if h.stream != nil && (off < h.offset || off-h.offset > maxSkip || h.limit > 0 && end > h.limit) {
 		h.closeStream()
 	}
 	if h.stream == nil {
-		if errno := h.open(off); errno != 0 {
+		var n int64
+		if off == 0 && end <= store.HeadSize {
+			n = store.HeadSize
+		}
+		if errno := h.open(off, n); errno != 0 {
 			return nil, errno
 		}
 	}
@@ -133,6 +143,11 @@ func (h *handle) fill(dest []byte) (int, error) {
 		n += m
 		h.offset += int64(m)
 		if err == io.EOF { //nolint:errorlint // a wrapped EOF is a failure, not the end of the file
+			if n == len(dest) {
+				// A limited stream may end here. If this one was cut short
+				// instead, the next read finds out.
+				return n, nil
+			}
 			return n, h.checkEOF()
 		}
 		if err != nil {
@@ -142,10 +157,11 @@ func (h *handle) fill(dest []byte) (int, error) {
 	return n, nil
 }
 
-// open opens the stream at off and checks that it serves the same
+// open opens the stream at off, for n bytes or for the rest of the file if n
+// is 0, and checks that it serves the same
 // version as the first open: splicing two versions of a file into one read
 // would silently corrupt data. Callers hold mu.
-func (h *handle) open(off int64) syscall.Errno {
+func (h *handle) open(off, n int64) syscall.Errno {
 	// The stream outlives the read request that opens it, so it must not be
 	// bound to that request's context; it gets its own, which abort cancels.
 	h.cmu.Lock()
@@ -160,9 +176,13 @@ func (h *handle) open(off int64) syscall.Errno {
 	h.cancel = cancel
 	h.cmu.Unlock()
 
-	c, err := h.s.OpenAt(ctx, h.path, off, 0)
+	c, err := h.s.OpenAt(ctx, h.path, off, n)
 	if err != nil {
 		return toErrno(err)
+	}
+	h.limit = 0
+	if n > 0 && (c.Size < 0 || off+n < c.Size) {
+		h.limit = off + n
 	}
 	if c.Size >= 0 && off >= c.Size {
 		// An empty stream cannot splice versions, and Vela's 416 for an

@@ -7,6 +7,7 @@
 - [decisions/0004-content-cache.md](decisions/0004-content-cache.md): why file content is cached whole by SHA-256 digest, in memory and on disk, with background fills.
 - [decisions/0005-fill-cache-from-reader.md](decisions/0005-fill-cache-from-reader.md): why a file read from start to end is cached from the reader's own stream.
 - [decisions/0006-confirm-directories-by-listing.md](decisions/0006-confirm-directories-by-listing.md): why looking up a known directory lists it instead of asking the backend.
+- [decisions/0007-fetch-file-heads-separately.md](decisions/0007-fetch-file-heads-separately.md): why a short read at the start of a file fetches and caches only its first 16 KiB.
 - [vision.md](vision.md): likely next steps beyond the read-only milestone (caching, inode tree, writes, change notifications, integration).
 - [guides/checks.md](guides/checks.md): how to run the tests and the linter locally, and what CI checks.
 - [reference/configuration.md](reference/configuration.md): flags, environment variables and host requirements of `velafs mount`.

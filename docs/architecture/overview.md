@@ -102,8 +102,12 @@ for how it is filled, [ADR 0005](../decisions/0005-fill-cache-from-reader.md).
   at offset 0, a `copier` around that stream copies what the reader consumes
   and publishes it once the listed size has been read, so a full read makes
   one request. One stream per digest copies; others only stream.
-- If that stream is closed early (a type check, a seek), or the miss is at
-  another offset, the file is downloaded in full in the background.
+- A request for bytes within the first 16 KiB only (a type check) fetches and
+  caches just those, in memory, at most 4096 heads for a day. If the reader
+  goes on, the cached head completes the copy of its stream. See
+  [ADR 0007](../decisions/0007-fetch-file-heads-separately.md).
+- If a copied stream is closed early, or the miss is at another offset, the
+  file is downloaded in full in the background.
   Concurrent downloads of one digest are shared (`cache/v2` single-flight),
   which also remembers completed ones. At most four run at once; a miss
   beyond that is not filled, and a later open tries again. A download stops
@@ -183,6 +187,9 @@ guarded by a mutex because the kernel may issue reads concurrently.
 
 - The stream is opened lazily at the first read's offset (`OpenAt`), so
   reading only the end of a file never downloads its start.
+- A first read at offset 0 of at most 16 KiB opens only the first 16 KiB; a
+  later read past them reopens for the rest of the file. A longer first read,
+  as from `cat`, opens the whole file with one request.
 - A read at the current offset reads from the stream.
 - A read up to 1 MiB ahead discards the gap; a read further ahead, or any read
   behind, closes the stream and reopens it at the requested offset. See
