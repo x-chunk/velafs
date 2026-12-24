@@ -102,7 +102,7 @@ func TestStatWithoutListingGoesToBackend(t *testing.T) {
 func TestListExpires(t *testing.T) {
 	c, cs, clk := newTestCache(t)
 	c.List(ctx, "docs")
-	cs.Mem.File("docs/new.txt", "n")
+	cs.File("docs/new.txt", "n")
 	if got, _ := c.List(ctx, "docs"); len(got) != 2 {
 		t.Fatalf("List before expiry = %d entries, want the cached 2", len(got))
 	}

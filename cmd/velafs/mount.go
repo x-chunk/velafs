@@ -167,8 +167,8 @@ func runMount(ctx context.Context, dir, key string, o mountOptions) error {
 	}, listingTTL, contentSize, o.contentCacheDir)
 	defer closeStore()
 	srv, err := fusefs.Mount(dir, s, fusefs.Options{
-		UID:      uint32(os.Getuid()),
-		GID:      uint32(os.Getgid()),
+		UID:      uint32(os.Getuid()), //nolint:gosec // Linux IDs fit in 32 bits
+		GID:      uint32(os.Getgid()), //nolint:gosec // as above
 		Debug:    o.debug,
 		CacheTTL: kernelTTL,
 	})

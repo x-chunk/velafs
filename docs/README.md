@@ -7,6 +7,7 @@
 - [decisions/0004-content-cache.md](decisions/0004-content-cache.md): why file content is cached whole by SHA-256 digest, in memory and on disk, with background fills.
 - [decisions/0005-fill-cache-from-reader.md](decisions/0005-fill-cache-from-reader.md): why a file read from start to end is cached from the reader's own stream.
 - [vision.md](vision.md): likely next steps beyond the read-only milestone (caching, inode tree, writes, change notifications, integration).
+- [guides/checks.md](guides/checks.md): how to run the tests and the linter locally, and what CI checks.
 - [reference/configuration.md](reference/configuration.md): flags, environment variables and host requirements of `velafs mount`.
 - [reference/deployments/README.md](reference/deployments/README.md): how velafs behaves with each Vela delivery mode, and how to tell which one a server uses.
 - [reference/deployments/fs-direct.md](reference/deployments/fs-direct.md): velafs against Vela's default local-disk delivery.

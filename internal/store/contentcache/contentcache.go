@@ -213,12 +213,12 @@ func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return store.Content{}, false
 	}
 	if c.mem != nil && fi.Size() <= memoryMax {
 		b, err := io.ReadAll(f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return store.Content{}, false
 		}
@@ -226,7 +226,7 @@ func (c *Store) cached(digest string, off int64) (store.Content, bool) {
 		return c.memContent(b, digest, off), true
 	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		f.Close()
+		_ = f.Close()
 		return store.Content{}, false
 	}
 	return store.Content{ReadCloser: f, Version: c.version(digest), Size: fi.Size()}, true
@@ -287,7 +287,8 @@ func (c *Store) startFill(p string, e store.Entry) {
 	c.mu.Unlock()
 	go func() {
 		defer c.wg.Done()
-		c.fills.GetOrSetContext(c.ctx, e.Digest, func(ctx context.Context) (struct{}, error) {
+		// The load function logs its own errors.
+		_, _ = c.fills.GetOrSetContext(c.ctx, e.Digest, func(ctx context.Context) (struct{}, error) {
 			select {
 			case c.slots <- struct{}{}:
 				defer func() { <-c.slots }()
@@ -313,7 +314,7 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) (err error) {
 	stall := time.AfterFunc(c.stallTimeout, func() { cancel(errStalled) })
 	defer stall.Stop()
 	defer func() {
-		if err != nil && context.Cause(ctx) == errStalled {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
 			err = errStalled // rather than the canceled read it caused
 		}
 	}()

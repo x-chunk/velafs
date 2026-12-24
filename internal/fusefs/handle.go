@@ -92,7 +92,7 @@ func (h *handle) read(dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	if off > h.offset {
 		n, err := io.CopyN(io.Discard, h.stream, off-h.offset)
 		h.offset += n
-		if err == io.EOF {
+		if err == io.EOF { //nolint:errorlint // a wrapped EOF is a failure, not the end of the file
 			if err := h.checkEOF(); err != nil {
 				return nil, h.fail(err)
 			}
@@ -132,7 +132,7 @@ func (h *handle) fill(dest []byte) (int, error) {
 		m, err := h.stream.Read(dest[n:])
 		n += m
 		h.offset += int64(m)
-		if err == io.EOF {
+		if err == io.EOF { //nolint:errorlint // a wrapped EOF is a failure, not the end of the file
 			return n, h.checkEOF()
 		}
 		if err != nil {
@@ -173,7 +173,7 @@ func (h *handle) open(off int64) syscall.Errno {
 	if h.first == nil {
 		h.first = &c
 	} else if !h.first.SameVersion(c) {
-		c.Close()
+		_ = c.Close()
 		log.Printf("velafs: %s changed on the server while open; failing the read", h.path)
 		return syscall.EIO
 	}
@@ -192,7 +192,7 @@ func (h *handle) fail(err error) syscall.Errno {
 // closeStream closes the current stream, if any. Callers hold mu.
 func (h *handle) closeStream() {
 	if h.stream != nil {
-		h.stream.Close()
+		_ = h.stream.Close()
 		h.stream = nil
 	}
 }

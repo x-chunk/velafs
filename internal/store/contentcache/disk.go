@@ -60,7 +60,7 @@ func openDisk(dir string, max int64) (*disk, error) {
 		}
 		// MkdirAll leaves an existing directory's mode alone; the cache holds
 		// private data, so tighten it.
-		if err := os.Chmod(p, 0o700); err != nil {
+		if err := os.Chmod(p, 0o700); err != nil { //nolint:gosec // a directory needs the execute bit
 			return nil, err
 		}
 	}
@@ -71,7 +71,7 @@ func openDisk(dir string, max int64) (*disk, error) {
 	}
 	for _, e := range ents {
 		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > staleTemp {
-			os.Remove(filepath.Join(dir, "tmp", e.Name()))
+			_ = os.Remove(filepath.Join(dir, "tmp", e.Name()))
 		}
 	}
 	d.mu.Lock()
@@ -116,7 +116,7 @@ func (d *disk) open(digest string) (*os.File, error) {
 		return nil, err
 	}
 	now := time.Now()
-	os.Chtimes(p, now, now) // best effort: a failure only skews eviction
+	_ = os.Chtimes(p, now, now) // best effort: a failure only skews eviction
 	return f, nil
 }
 
@@ -175,8 +175,8 @@ func (w *blobWriter) Write(p []byte) (int, error) {
 
 // abort discards the blob.
 func (w *blobWriter) abort() {
-	w.tmp.Close()
-	os.Remove(w.tmp.Name())
+	_ = w.tmp.Close()
+	_ = os.Remove(w.tmp.Name())
 }
 
 // commit publishes the blob under digest if its hash equals digest, and

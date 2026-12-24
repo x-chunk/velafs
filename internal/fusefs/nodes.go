@@ -102,7 +102,7 @@ func (f *fsys) fillAttr(e store.Entry, a *fuse.Attr) {
 		a.Size = uint64(len(linkTarget(e.Path, e)))
 	default:
 		a.Mode |= fileMode
-		a.Size = uint64(e.Size)
+		a.Size = uint64(e.Size) //nolint:gosec // sizes are never negative
 	}
 	a.Nlink = 1
 	a.Owner = fuse.Owner{Uid: f.o.UID, Gid: f.o.GID}

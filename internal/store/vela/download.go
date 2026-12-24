@@ -51,20 +51,20 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	case http.StatusPartialContent:
 		start, size, err := parseContentRange(res.Header.Get("Content-Range"))
 		if err != nil || start != off {
-			res.Body.Close()
+			_ = res.Body.Close()
 			return nil, "", 0, fmt.Errorf("unexpected Content-Range %q for offset %d", res.Header.Get("Content-Range"), off)
 		}
 		return res.Body, etag, size, nil
 	case http.StatusOK:
 		if off > 0 {
-			if _, err := io.CopyN(io.Discard, res.Body, off); err != nil && err != io.EOF {
-				res.Body.Close()
+			if _, err := io.CopyN(io.Discard, res.Body, off); err != nil && err != io.EOF { //nolint:errorlint // a wrapped EOF is a failure
+				_ = res.Body.Close()
 				return nil, "", 0, err
 			}
 		}
 		return res.Body, etag, res.ContentLength, nil
 	case http.StatusRequestedRangeNotSatisfiable:
-		res.Body.Close()
+		_ = res.Body.Close()
 		_, size, err := parseContentRange(res.Header.Get("Content-Range"))
 		if err != nil || size < 0 {
 			// 416 alone proves the file ends at or before off; reporting off
