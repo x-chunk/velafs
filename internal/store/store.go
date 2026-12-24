@@ -72,6 +72,12 @@ func (c Content) SameVersion(o Content) bool {
 	return c.Version != "" && c.Version == o.Version
 }
 
+// HeadSize is how much of a file's start is fetched and cached on its own
+// for a caller that may only want to look at the header, as file managers do
+// to detect a type. Detection reads a few KiB; more would only cost time on
+// a slow link.
+const HeadSize = 16 << 10
+
 // Store is a read-only view of a backend. Implementations must be safe for
 // concurrent use: the kernel issues filesystem calls in parallel.
 //

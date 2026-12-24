@@ -7,13 +7,14 @@ import (
 	"go.xchunk.org/velafs/internal/store"
 )
 
-// copier is a backend stream that starts at byte 0 and copies what its
+// copier is a backend stream that copies what its
 // reader consumes, so that a file read in full enters the cache without a
 // second download. The copy is published once the listed size has been read
 // and the digest matches; the reader need not reach EOF, because a file
 // handle never reads past the announced size.
 //
-// If the stream is closed before that, the file is downloaded in the
+// The stream starts at byte 0, or later if the bytes before it are known.
+// If it is closed before the copy is complete, the file is downloaded in the
 // background instead. A copy that fails is dropped and never affects the
 // reader. Like any stream, a copier is not safe for concurrent use.
 type copier struct {
@@ -30,10 +31,11 @@ type copier struct {
 	buf  []byte
 }
 
-// copyFrom wraps ct, the content of e opened at byte 0, in a copier. It
+// copyFrom wraps ct in a copier. ct is the content of e opened after head,
+// the file's first bytes, which is empty for a stream from the start. It
 // returns ct itself when there is nothing to copy: e is not cacheable, ct
 // has another size than listed, or another stream is copying e.Digest.
-func (c *Store) copyFrom(ct store.Content, p string, e store.Entry) store.Content {
+func (c *Store) copyFrom(ct store.Content, p string, e store.Entry, head []byte) store.Content {
 	// A different size means the listing is stale, so the digest cannot match.
 	if !c.cacheable(e) || (ct.Size >= 0 && ct.Size != e.Size) || !c.claim(e.Digest) {
 		return ct
@@ -52,6 +54,9 @@ func (c *Store) copyFrom(ct store.Content, p string, e store.Entry) store.Conten
 	}
 	if e.Size == 0 {
 		t.publish() // a handle never reads an empty stream
+	}
+	if len(head) > 0 {
+		t.copy(head)
 	}
 	ct.ReadCloser = t
 	return ct

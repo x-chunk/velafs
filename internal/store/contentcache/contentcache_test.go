@@ -22,6 +22,7 @@ import (
 type backend struct {
 	store.Store
 	opens      atomic.Int64
+	limit      atomic.Int64  // n of the last OpenAt
 	gate       chan struct{} // nil: reads never block
 	hideDigest bool
 	version    string // if set, replaces every stream's version, as R2 redirect does
@@ -37,6 +38,7 @@ func (b *backend) Stat(ctx context.Context, p string) (store.Entry, error) {
 
 func (b *backend) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	b.opens.Add(1)
+	b.limit.Store(n)
 	c, err := b.Store.OpenAt(ctx, p, off, n)
 	if err == nil && b.version != "" {
 		c.Version = b.version

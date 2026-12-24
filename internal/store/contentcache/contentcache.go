@@ -48,6 +48,10 @@ const (
 	// openErrInterval is the shortest time between two log lines about blobs
 	// that cannot be opened. The cause usually affects every blob.
 	openErrInterval = time.Minute
+	// headTTL and headEntries bound how long and how many file heads are kept
+	// in memory, headEntries*store.HeadSize bytes (64 MiB) at most.
+	headTTL     = 24 * time.Hour
+	headEntries = 4096
 	// versionTTL and versionEntries bound how long and how many backend
 	// versions are remembered; see Store.versions.
 	versionTTL     = 24 * time.Hour
@@ -78,7 +82,8 @@ type Config struct {
 // store. On a miss it streams from the wrapped store. A file up to 64 MiB
 // read from start to end is cached from that same stream; if the reader
 // starts elsewhere or stops early, the whole file is downloaded in the
-// background, and concurrent misses on one digest share that download.
+// background, and concurrent misses on one digest share that download. The
+// start of a file, asked for on its own, is cached on its own.
 //
 // OpenAt calls Stat on every open, so the wrapped store should answer Stat
 // cheaply, as the listing cache does. Store is safe for concurrent use.
@@ -95,7 +100,9 @@ type Store struct {
 	// itself (R2 redirect, nginx accel). Hits report it, so a handle that
 	// started on the backend can reopen on the cache and back.
 	versions *cachev2.Cache[string, string]
-	slots    chan struct{} // one token per fill in flight
+	// heads holds the first store.HeadSize bytes of larger files.
+	heads *cachev2.Cache[string, []byte]
+	slots chan struct{} // one token per fill in flight
 
 	// Fields so tests can lower them.
 	prefetchMax  int64
@@ -122,6 +129,7 @@ func New(s store.Store, cfg Config) *Store {
 		stallTimeout: stallTimeout,
 		versions:     cachev2.New[string, string](versionTTL, cachev2.WithMaxEntries(versionEntries)),
 		slots:        make(chan struct{}, maxFills),
+		heads:        cachev2.New[string, []byte](headTTL, cachev2.WithMaxEntries(headEntries)),
 		copying:      map[string]struct{}{},
 	}
 	if cfg.MaxDisk > 0 {
@@ -169,6 +177,9 @@ func (c *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 // version the wrapped store reported when the bytes were filled, which is
 // the entry's Digest on deployments that serve Vela's own ETag, so a handle
 // may switch between cache and backend across reopens.
+//
+// A caller that needs only bytes within the first store.HeadSize gets them
+// without the file being downloaded for the cache.
 func (c *Store) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	e, err := c.s.Stat(ctx, p)
 	if err != nil || e.Kind != store.KindFile || e.Digest == "" {
@@ -177,12 +188,24 @@ func (c *Store) OpenAt(ctx context.Context, p string, off, n int64) (store.Conte
 	if ct, ok := c.cached(e.Digest, off); ok {
 		return ct, nil
 	}
-	ct, err := c.s.OpenAt(ctx, p, off, n)
+	// An empty file has no head, and no valid Range to ask for it.
+	if n > 0 && e.Size > 0 {
+		if off+n <= store.HeadSize {
+			return c.openHead(ctx, p, e, off)
+		}
+		return c.s.OpenAt(ctx, p, off, n)
+	}
+	ct, err := c.s.OpenAt(ctx, p, off, 0)
 	if err != nil {
 		return ct, err
 	}
 	if off == 0 {
-		return c.copyFrom(ct, p, e), nil
+		return c.copyFrom(ct, p, e, nil), nil
+	}
+	// A reader that started with the head goes on from the backend. The head
+	// completes the copy of its stream.
+	if b, ok := c.heads.Get(e.Digest); ok && off <= int64(len(b)) {
+		return c.copyFrom(ct, p, e, b[:off]), nil
 	}
 	c.startFill(p, e)
 	return ct, nil
