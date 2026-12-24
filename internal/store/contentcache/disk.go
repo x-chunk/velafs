@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -110,36 +111,75 @@ func (d *disk) open(digest string) (*os.File, error) {
 	return f, nil
 }
 
-// put stores the content read from r under digest. It hashes while writing a
-// temporary file and publishes it only if the hash equals digest, returning
-// errDigestMismatch otherwise. verified, if not nil, is called once the hash
-// matched and before the blob becomes visible. A blob larger than the disk
-// limit is not kept. put then evicts blobs if the total exceeds the limit.
+// put stores the content read from r under digest; see blobWriter.commit for
+// how it is verified and published.
 func (d *disk) put(digest string, r io.Reader, verified func()) error {
-	want, ok := hexOf(digest)
-	if !ok {
+	if _, ok := hexOf(digest); !ok {
 		return fmt.Errorf("unsupported digest %q", digest)
 	}
+	w, err := d.create()
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, r); err != nil {
+		w.abort()
+		return err
+	}
+	return w.commit(digest, verified)
+}
+
+// blobWriter writes one blob to a temporary file, hashing it on the way.
+// The blob becomes visible only through commit. The owner must end it with
+// exactly one call to commit or abort. It is not safe for concurrent use.
+type blobWriter struct {
+	d   *disk
+	tmp *os.File
+	h   hash.Hash
+	n   int64
+}
+
+// create starts a new blob in the tmp directory.
+func (d *disk) create() (*blobWriter, error) {
 	tmp, err := os.CreateTemp(filepath.Join(d.dir, "tmp"), "fill-*")
 	if err != nil {
+		return nil, err
+	}
+	return &blobWriter{d: d, tmp: tmp, h: sha256.New()}, nil
+}
+
+// Write implements io.Writer. After an error the blob is incomplete and must
+// be aborted.
+func (w *blobWriter) Write(p []byte) (int, error) {
+	n, err := w.tmp.Write(p)
+	w.h.Write(p[:n])
+	w.n += int64(n)
+	return n, err
+}
+
+// abort discards the blob.
+func (w *blobWriter) abort() {
+	w.tmp.Close()
+	os.Remove(w.tmp.Name())
+}
+
+// commit publishes the blob under digest if its hash equals digest, and
+// returns errDigestMismatch otherwise. verified, if not nil, is called once
+// the hash matched and before the blob becomes visible. A blob larger than
+// the disk limit is not kept. commit then evicts blobs if the total exceeds
+// the limit. The temporary file is gone afterwards, whatever the result.
+func (w *blobWriter) commit(digest string, verified func()) error {
+	defer os.Remove(w.tmp.Name()) // a no-op once renamed
+	if err := w.tmp.Close(); err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // a no-op once renamed
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), r)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != want {
+	if want, ok := hexOf(digest); !ok || hex.EncodeToString(w.h.Sum(nil)) != want {
 		return errDigestMismatch
 	}
 	if verified != nil {
 		verified()
 	}
-	if n > d.max {
+	d := w.d
+	if w.n > d.max {
 		return nil
 	}
 	p := d.blobPath(digest)
@@ -148,13 +188,13 @@ func (d *disk) put(digest string, r io.Reader, verified func()) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, err = os.Stat(p)
+	_, err := os.Stat(p)
 	existed := err == nil
-	if err := os.Rename(tmp.Name(), p); err != nil {
+	if err := os.Rename(w.tmp.Name(), p); err != nil {
 		return err
 	}
 	if !existed {
-		d.total += n
+		d.total += w.n
 	}
 	if d.total <= d.max {
 		return nil
