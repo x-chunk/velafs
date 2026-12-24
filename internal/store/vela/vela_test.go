@@ -238,3 +238,14 @@ func TestStatForbiddenEverywhere(t *testing.T) {
 
 // testSHA is a well-formed SHA-256 hex digest for fixtures.
 const testSHA = "abababababababababababababababababababababababababababababababab"
+
+func TestNewWithoutHTTPClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "hello")
+	}))
+	defer srv.Close()
+	s := New(Config{BaseURL: srv.URL, Key: "test"})
+	if got, _ := readAll(t, s, "a.txt", 0); got != "hello" {
+		t.Fatalf("read %q", got)
+	}
+}

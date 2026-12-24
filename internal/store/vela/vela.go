@@ -36,8 +36,8 @@ type Config struct {
 	// ranges are fetched without Client (see downloadRange), so they are
 	// needed again.
 	BaseURL, Key, UserAgent string
-	// HTTP sends content requests. New copies it; the caller's client is not
-	// modified.
+	// HTTP sends content requests; nil means http.DefaultClient. New copies
+	// it; the caller's client is not modified.
 	HTTP *http.Client
 	// MountTime is the modification time of every directory: Vela has no
 	// directory objects.
@@ -47,6 +47,9 @@ type Config struct {
 // New returns a Store for cfg. Its content requests never forward the API
 // key on a redirect, since Vela may redirect content to R2 or another host.
 func New(cfg Config) *Store {
+	if cfg.HTTP == nil {
+		cfg.HTTP = http.DefaultClient
+	}
 	hc := *cfg.HTTP
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Authorization")
