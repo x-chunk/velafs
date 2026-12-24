@@ -24,7 +24,9 @@ func newRootCmd() *cobra.Command {
 		Short:         "Mount a Vela file store with FUSE (Research Preview)",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       version(), // enables --version
 	}
-	root.AddCommand(newMountCmd())
+	root.SetVersionTemplate(versionLine())
+	root.AddCommand(newMountCmd(), newVersionCmd())
 	return root
 }

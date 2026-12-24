@@ -23,9 +23,6 @@ import (
 	"go.xchunk.org/velafs/internal/store/vela"
 )
 
-// userAgent identifies velafs to the Vela server.
-const userAgent = "velafs/dev"
-
 // defaultCacheTTL keeps directory views to one request per directory while
 // letting server changes show up within a few seconds.
 const defaultCacheTTL = 5 * time.Second
@@ -148,7 +145,7 @@ func runMount(ctx context.Context, dir, key string, o mountOptions) error {
 		ctx = context.Background()
 	}
 	hc := newHTTPClient()
-	c, err := client.New(url, key, client.WithUserAgent(userAgent), client.WithHTTPClient(hc))
+	c, err := client.New(url, key, client.WithUserAgent(userAgent()), client.WithHTTPClient(hc))
 	if err != nil {
 		return err
 	}
@@ -166,7 +163,7 @@ func runMount(ctx context.Context, dir, key string, o mountOptions) error {
 
 	listingTTL, kernelTTL := cacheTTLs(cacheTTL)
 	s, closeStore := newStore(vela.Config{
-		Client: c, BaseURL: url, Key: key, UserAgent: userAgent, HTTP: hc, MountTime: time.Now(),
+		Client: c, BaseURL: url, Key: key, UserAgent: userAgent(), HTTP: hc, MountTime: time.Now(),
 	}, listingTTL, contentSize, o.contentCacheDir)
 	defer closeStore()
 	srv, err := fusefs.Mount(dir, s, fusefs.Options{

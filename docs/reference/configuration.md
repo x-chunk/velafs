@@ -28,6 +28,12 @@ read stalled on it is aborted by interrupting the reader (Ctrl+C on `cat`).
 Before mounting, velafs checks that the server answers, so a wrong URL or an
 unreachable server fails at startup instead of as I/O errors later.
 
+`velafs version` and `velafs --version` print the version the Go toolchain
+recorded in the binary: the tag for a build of a tagged commit, otherwise a
+pseudo-version that ends in the commit, with `+dirty` when the checkout had
+uncommitted or untracked files. velafs sends the same version to the server
+as `User-Agent: velafs/<version>`.
+
 ## Flags
 
 | Flag | Default | Meaning |
