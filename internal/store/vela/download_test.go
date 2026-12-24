@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.xchunk.org/vela/api"
@@ -166,5 +167,30 @@ func TestDownloadRangeNormalizesSHAETag(t *testing.T) {
 		if _, c := readAll(t, s, "a.txt", 0); c.Version != tc.want {
 			t.Errorf("ETag %s: Version = %q, want %q", tc.etag, c.Version, tc.want)
 		}
+	}
+}
+
+// redirectTo returns a Store whose server redirects content to target.
+func redirectTo(t *testing.T, target string) *Store {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target, http.StatusFound)
+	})
+	s, _ := newTestStore(t, mux)
+	return s
+}
+
+// A presigned URL grants access to the file, and errors end up in the log.
+func TestTransportErrorHidesPresignedQuery(t *testing.T) {
+	r2 := httptest.NewServer(http.NotFoundHandler())
+	r2.Close() // refuses connections
+	s := redirectTo(t, r2.URL+"/obj?X-Amz-Signature=secret")
+	_, err := s.OpenAt(context.Background(), "a.txt", 0)
+	if !errors.Is(err, store.ErrUnavailable) {
+		t.Fatalf("OpenAt error = %v, want ErrUnavailable", err)
+	}
+	if strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), r2.URL+"/obj") {
+		t.Fatalf("error = %q, want the URL without its query", err)
 	}
 }

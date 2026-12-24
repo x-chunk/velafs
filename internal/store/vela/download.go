@@ -3,9 +3,11 @@ package vela
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -41,7 +43,7 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	}
 	res, err := s.hc.Do(req)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, redactQuery(err)
 	}
 	etag := normalizeETag(res.Header.Get("ETag"))
 
@@ -73,6 +75,18 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	default:
 		return nil, "", 0, decodeError(res)
 	}
+}
+
+// redactQuery removes the query from the URL that an http.Client error
+// quotes. After a redirect to R2 it is a presigned URL, whose query grants
+// access to the file.
+func redactQuery(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	bare, _, _ := strings.Cut(ue.URL, "?")
+	return &url.Error{Op: ue.Op, URL: bare, Err: ue.Err}
 }
 
 // parseContentRange parses "bytes a-b/size" and "bytes */size". The start
