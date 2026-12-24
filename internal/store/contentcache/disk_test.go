@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -182,5 +183,34 @@ func TestPutBelowLimitDoesNotScan(t *testing.T) {
 	mustPut(t, d2, "CCCCCC")
 	if !has(t, d2, "CCCCCC") || has(t, d2, "AAAAAA") && has(t, d2, "BBBBBB") {
 		t.Fatal("blobs from an earlier run were not evicted")
+	}
+}
+
+// When the file system is full, the cache gives up old blobs for a new one
+// instead of no longer caching anything.
+func TestFullDiskEvictsAndRetries(t *testing.T) {
+	d, dir := newTestDisk(t, 1<<20)
+	mustPut(t, d, "AAAAAA")
+	age(t, d, "AAAAAA", time.Hour)
+	// A file system with room for the old blob plus two bytes.
+	d.write = func(f *os.File, p []byte) (int, error) {
+		if _, err := os.Stat(d.blobPath(digestOf("AAAAAA"))); err == nil {
+			n, _ := f.Write(p[:2])
+			return n, &fs.PathError{Op: "write", Path: f.Name(), Err: syscall.ENOSPC}
+		}
+		return f.Write(p)
+	}
+	mustPut(t, d, "BBBBBB")
+	if has(t, d, "AAAAAA") || !has(t, d, "BBBBBB") {
+		t.Fatal("want the old blob evicted and the new one kept")
+	}
+
+	// Nothing left to give up helps: the put fails and leaves no file.
+	d.write = func(*os.File, []byte) (int, error) { return 0, syscall.ENOSPC }
+	if err := d.put(digestOf("C"), strings.NewReader("C"), nil); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("put on a full disk = %v, want ENOSPC", err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "tmp")); len(left) != 0 {
+		t.Fatalf("tmp holds %d files after a failed put", len(left))
 	}
 }

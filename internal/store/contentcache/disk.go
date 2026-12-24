@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -20,6 +21,11 @@ import (
 // Younger ones may belong to a fill in progress in another mount sharing the
 // directory.
 const staleTemp = time.Hour
+
+// fullDiskFree is how much a write that finds the file system full evicts
+// before it is retried: enough for the largest file cached, so that one
+// blob does not rescan the cache repeatedly.
+const fullDiskFree = prefetchMax
 
 // errDigestMismatch reports downloaded bytes that do not hash to the
 // expected digest, typically because the file changed during the download.
@@ -34,7 +40,10 @@ var errDigestMismatch = errors.New("content does not match its digest")
 type disk struct {
 	dir string
 	max int64
-	mu  sync.Mutex // guards the fields below and serializes eviction
+	// write writes to a temporary file; a field so tests can fill the disk.
+	write func(f *os.File, p []byte) (int, error)
+
+	mu sync.Mutex // guards the fields below and serializes eviction
 
 	total int64 // bytes in blobs/, as of the last scan plus later puts
 	scans int   // number of scans of blobs/, for tests
@@ -55,7 +64,7 @@ func openDisk(dir string, max int64) (*disk, error) {
 			return nil, err
 		}
 	}
-	d := &disk{dir: dir, max: max}
+	d := &disk{dir: dir, max: max, write: (*os.File).Write}
 	ents, err := os.ReadDir(filepath.Join(dir, "tmp"))
 	if err != nil {
 		return nil, err
@@ -147,10 +156,18 @@ func (d *disk) create() (*blobWriter, error) {
 	return &blobWriter{d: d, tmp: tmp, h: sha256.New()}, nil
 }
 
-// Write implements io.Writer. After an error the blob is incomplete and must
-// be aborted.
+// Write implements io.Writer. If the file system is full, it evicts old
+// blobs and retries once. After an error the blob is incomplete and must be
+// aborted.
 func (w *blobWriter) Write(p []byte) (int, error) {
-	n, err := w.tmp.Write(p)
+	n, err := w.d.write(w.tmp, p)
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		if w.d.free(fullDiskFree) == nil {
+			var m int
+			m, err = w.d.write(w.tmp, p[n:])
+			n += m
+		}
+	}
 	w.h.Write(p[:n])
 	w.n += int64(n)
 	return n, err
@@ -199,7 +216,7 @@ func (w *blobWriter) commit(digest string, verified func()) error {
 	if d.total <= d.max {
 		return nil
 	}
-	return d.evict()
+	return d.evict(d.max)
 }
 
 // blob is a cached file as seen by a scan.
@@ -242,18 +259,25 @@ func (d *disk) scan(blobs *[]blob) error {
 	return nil
 }
 
+// free evicts the least recently used blobs, n bytes or slightly more.
+func (d *disk) free(n int64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.evict(max(d.total-n, 0))
+}
+
 // evict removes the least recently used blobs until their total size is at
-// most d.max. It rescans first, since the running total may be off by what
+// most limit. It rescans first, since the running total may be off by what
 // other processes did. Blobs removed concurrently are skipped. d.mu must be
 // held.
-func (d *disk) evict() error {
+func (d *disk) evict(limit int64) error {
 	var blobs []blob
 	if err := d.scan(&blobs); err != nil {
 		return err
 	}
 	sort.Slice(blobs, func(i, j int) bool { return blobs[i].mtime.Before(blobs[j].mtime) })
 	for _, b := range blobs {
-		if d.total <= d.max {
+		if d.total <= limit {
 			break
 		}
 		if err := os.Remove(b.path); err != nil && !errors.Is(err, fs.ErrNotExist) {

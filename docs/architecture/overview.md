@@ -92,7 +92,9 @@ for how it is filled, [ADR 0005](../decisions/0005-fill-cache-from-reader.md).
   directories, total size bounded by `--content-cache-size`, least recently
   opened blobs evicted first (by mtime, which a hit refreshes).
   The disk tier keeps a running total of blob sizes, scanned at startup,
-  and rescans the directory only when a put takes it over the limit.
+  and rescans the directory only when a put takes it over the limit or finds
+  the file system full. In the latter case it evicts 64 MiB of old blobs and
+  retries the write once.
 - On a miss the read streams from the backend. For a file up to 64 MiB opened
   at offset 0, a `copier` around that stream copies what the reader consumes
   and publishes it once the listed size has been read, so a full read makes
