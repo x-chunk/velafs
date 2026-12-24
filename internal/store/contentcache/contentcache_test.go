@@ -68,10 +68,7 @@ func newTestCache(t *testing.T, files map[string]string) (*Store, *backend) {
 		m.File(p, c)
 	}
 	b := &backend{Store: m}
-	c, err := New(b, Config{Dir: t.TempDir(), MaxDisk: 1 << 30, MemoryTTL: time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := New(b, Config{Dir: t.TempDir(), MaxDisk: 1 << 30, MemoryTTL: time.Minute})
 	t.Cleanup(c.Close)
 	return c, b
 }
@@ -215,10 +212,7 @@ func TestUnwritableDirFallsBack(t *testing.T) {
 	os.WriteFile(f, nil, 0o600)
 	m := storetest.NewMem()
 	m.File("a", strings.Repeat("w", memoryMax+1))
-	c, err := New(m, Config{Dir: f, MaxDisk: 1 << 20, MemoryTTL: time.Minute})
-	if err != nil {
-		t.Fatalf("New with an unusable dir: %v", err)
-	}
+	c := New(m, Config{Dir: f, MaxDisk: 1 << 20, MemoryTTL: time.Minute})
 	defer c.Close()
 	if got, _ := read(t, c, "a", 3); len(got) != memoryMax+1-3 {
 		t.Fatalf("read %d bytes", len(got))
@@ -322,10 +316,7 @@ func (z countingZeros) Read(p []byte) (int, error) {
 func TestFillStopsAtListedSize(t *testing.T) {
 	for _, size := range []int64{-1, 1 << 40} {
 		s := &sizeLiar{size: size}
-		c, err := New(s, Config{Dir: t.TempDir(), MaxDisk: 1 << 30})
-		if err != nil {
-			t.Fatal(err)
-		}
+		c := New(s, Config{Dir: t.TempDir(), MaxDisk: 1 << 30})
 		ct, err := c.OpenAt(context.Background(), "f", 1) // not 0, which copies instead
 		if err != nil {
 			t.Fatal(err)

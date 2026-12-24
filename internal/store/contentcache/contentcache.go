@@ -101,7 +101,7 @@ type Store struct {
 // New returns a Store over s configured by cfg. A cache directory that
 // cannot be used disables the disk tier instead of failing, since the mount
 // works without it.
-func New(s store.Store, cfg Config) (*Store, error) {
+func New(s store.Store, cfg Config) *Store {
 	c := &Store{
 		s:           s,
 		prefetchMax: prefetchMax,
@@ -124,7 +124,7 @@ func New(s store.Store, cfg Config) (*Store, error) {
 	}
 	c.fills = cachev2.New[string, struct{}](indexTTL)
 	c.ctx, c.cancel = context.WithCancel(context.Background())
-	return c, nil
+	return c
 }
 
 // Close cancels background downloads and waits for them to stop. Streams

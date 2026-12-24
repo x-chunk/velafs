@@ -143,10 +143,7 @@ func newStaleCache(t *testing.T, listed, actual string) (*Store, *backend) {
 	}
 	m.File("a", actual)
 	b := &backend{Store: staleStore{m, e}}
-	c, err := New(b, Config{Dir: t.TempDir(), MaxDisk: 1 << 30, MemoryTTL: time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := New(b, Config{Dir: t.TempDir(), MaxDisk: 1 << 30, MemoryTTL: time.Minute})
 	t.Cleanup(c.Close)
 	return c, b
 }

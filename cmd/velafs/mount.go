@@ -55,8 +55,7 @@ func newStore(cfg vela.Config, ttl time.Duration, contentSize int64, contentDir 
 	if contentSize <= 0 {
 		return s, func() {}
 	}
-	// New only fails softly: an unusable directory disables the disk tier.
-	cc, _ := contentcache.New(s, contentcache.Config{Dir: contentDir, MaxDisk: contentSize, MemoryTTL: ttl})
+	cc := contentcache.New(s, contentcache.Config{Dir: contentDir, MaxDisk: contentSize, MemoryTTL: ttl})
 	return cc, cc.Close
 }
 
