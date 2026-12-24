@@ -73,7 +73,8 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 		}
 		return http.NoBody, etag, size, nil
 	default:
-		return nil, "", 0, decodeError(res)
+		// After a redirect res.Request is the last request sent, not req.
+		return nil, "", 0, decodeError(res, res.Request != req)
 	}
 }
 
@@ -121,7 +122,11 @@ func parseContentRange(h string) (start, size int64, err error) {
 
 // decodeError turns a non-2xx response into an *api.Error the way vela/client
 // does, so mapErr treats both alike. It closes the body.
-func decodeError(res *http.Response) error {
+//
+// redirected tells that res did not come from the content route itself. An
+// error without a Vela body then comes from the storage behind Vela: it is
+// a delivery failure, not an answer about the file or the API key.
+func decodeError(res *http.Response, redirected bool) error {
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	var er api.ErrorResponse
@@ -130,6 +135,9 @@ func decodeError(res *http.Response) error {
 		ae = er.Error
 	} else {
 		ae.Code = codeForStatus(res.StatusCode)
+		if redirected {
+			ae.Code = api.CodeUnavailable
+		}
 		ae.Message = res.Status
 	}
 	ae.HTTPStatus = res.StatusCode

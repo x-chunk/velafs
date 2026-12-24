@@ -194,3 +194,19 @@ func TestTransportErrorHidesPresignedQuery(t *testing.T) {
 		t.Fatalf("error = %q, want the URL without its query", err)
 	}
 }
+
+// An error from the redirect target, such as an expired presigned URL, says
+// nothing about the key's permissions or whether the file exists in Vela.
+func TestRedirectTargetErrorIsUnavailable(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
+		r2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			io.WriteString(w, "<Error><Code>AccessDenied</Code></Error>")
+		}))
+		defer r2.Close()
+		_, err := redirectTo(t, r2.URL+"/obj").OpenAt(context.Background(), "a.txt", 0)
+		if !errors.Is(err, store.ErrUnavailable) {
+			t.Errorf("status %d: error = %v, want ErrUnavailable", status, err)
+		}
+	}
+}

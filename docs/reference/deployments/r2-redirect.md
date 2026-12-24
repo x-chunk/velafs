@@ -23,6 +23,9 @@ answers content requests with a redirect to a short-lived presigned R2 URL.
   by an earlier run of velafs has no recorded ETag and reports its digest: a
   handle opened on it fails with `EIO` if the blob is evicted while the
   handle still needs to reopen.
+- **R2 errors:** an error answer from R2 itself, such as `403` for an expired
+  grant, fails the read with `EIO`, not `EACCES` or `ENOENT`: it says nothing
+  about the API key or the file in Vela.
 - **Latency:** each content request costs the round trip to velad for the
   redirect plus R2's time to first byte, on a separate connection to the R2
   origin. Clients must be able to reach the S3 origin directly.

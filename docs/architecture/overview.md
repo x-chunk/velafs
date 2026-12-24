@@ -145,7 +145,8 @@ The `Store` implementation over `go.xchunk.org/vela/client`, Vela v0.11.0.
   move there in mainline Vela.
 - Error mapping by Vela error code: `not_found` to `ErrNotExist`;
   `unauthorized` and `forbidden` to `ErrPermission`; `unavailable`,
-  `rate_limited` and transport errors to `ErrUnavailable`.
+  `rate_limited` and transport errors to `ErrUnavailable`. An error from a
+  redirect target (R2) is always `ErrUnavailable`.
 
 ### internal/fusefs
 
