@@ -345,3 +345,40 @@ func TestFillStopsAtListedSize(t *testing.T) {
 		c.Close()
 	}
 }
+
+// A stream may be closed while the store shuts down or after it did, which
+// must not start a download nobody waits for.
+func TestNoFillAfterClose(t *testing.T) {
+	c, b := newTestCache(t, map[string]string{"a": "hello"})
+	e, err := c.Stat(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	before := b.opens.Load()
+	c.startFill("a", e)
+	c.waitFills()
+	if n := b.opens.Load(); n != before {
+		t.Fatalf("backend opens %d -> %d after Close", before, n)
+	}
+}
+
+// Run with -race, which reports a WaitGroup.Add that is not ordered with
+// the Wait in Close.
+func TestFillRacingClose(t *testing.T) {
+	for range 200 {
+		c, _ := newTestCache(t, map[string]string{"a": "hello"})
+		e, err := c.Stat(context.Background(), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { <-start; c.startFill("a", e) })
+		}
+		wg.Go(func() { <-start; c.Close() })
+		close(start)
+		wg.Wait()
+	}
+}

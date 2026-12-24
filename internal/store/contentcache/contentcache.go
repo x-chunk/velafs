@@ -90,6 +90,9 @@ type Store struct {
 	ctx    context.Context // parent of every fill; canceled by Close
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	mu     sync.Mutex // guards closed and orders wg.Add before Close's Wait
+	closed bool
 }
 
 // New returns a Store over s configured by cfg. A cache directory that
@@ -120,9 +123,12 @@ func New(s store.Store, cfg Config) (*Store, error) {
 	return c, nil
 }
 
-// Close cancels background downloads and waits for them to stop. The Store
-// must not be used afterwards.
+// Close cancels background downloads and waits for them to stop. Streams
+// may still be closed afterwards, and a late OpenAt starts no download.
 func (c *Store) Close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
 	c.cancel()
 	c.wg.Wait()
 }
@@ -222,12 +228,19 @@ func (c *Store) version(digest string) string {
 }
 
 // startFill downloads e in the background unless it is too large or there is
-// nowhere to keep it. Concurrent calls for one digest share one download.
+// nowhere to keep it, or the Store is closed. Concurrent calls for one
+// digest share one download.
 func (c *Store) startFill(p string, e store.Entry) {
 	if e.Size > c.prefetchMax || (c.disk == nil && (c.mem == nil || e.Size > memoryMax)) {
 		return
 	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
 	c.wg.Add(1)
+	c.mu.Unlock()
 	go func() {
 		defer c.wg.Done()
 		c.fills.GetOrSetContext(c.ctx, e.Digest, func(ctx context.Context) (struct{}, error) {
