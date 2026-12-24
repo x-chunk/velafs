@@ -26,8 +26,9 @@ import (
 )
 
 const (
-	// prefetchMax is the largest file downloaded in full, in the background,
-	// on a cache miss. Larger files, typically videos, are only streamed.
+	// prefetchMax is the largest file cached on a miss, from the reader's
+	// stream or by a background download. Larger files, typically videos,
+	// are only streamed.
 	prefetchMax = 64 << 20
 	// memoryMax is the largest file kept in memory as well as on disk.
 	memoryMax = 256 << 10
@@ -64,9 +65,10 @@ type Config struct {
 
 // Store is a store.Store that serves OpenAt from a memory tier and a disk
 // tier keyed by Entry.Digest, and passes everything else to the wrapped
-// store. On a miss it streams from the wrapped store and, for files up to
-// 64 MiB, downloads the whole file in the background; concurrent misses on
-// one digest share one download.
+// store. On a miss it streams from the wrapped store. A file up to 64 MiB
+// read from start to end is cached from that same stream; if the reader
+// starts elsewhere or stops early, the whole file is downloaded in the
+// background, and concurrent misses on one digest share that download.
 //
 // OpenAt calls Stat on every open, so the wrapped store should answer Stat
 // cheaply, as the listing cache does. Store is safe for concurrent use.
@@ -91,8 +93,9 @@ type Store struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu     sync.Mutex // guards closed and orders wg.Add before Close's Wait
-	closed bool
+	mu      sync.Mutex // guards the fields below and orders wg.Add before Close's Wait
+	closed  bool
+	copying map[string]struct{} // digests a copier is caching
 }
 
 // New returns a Store over s configured by cfg. A cache directory that
@@ -104,6 +107,7 @@ func New(s store.Store, cfg Config) (*Store, error) {
 		prefetchMax: prefetchMax,
 		versions:    cachev2.New[string, string](versionTTL, cachev2.WithMaxEntries(versionEntries)),
 		slots:       make(chan struct{}, maxFills),
+		copying:     map[string]struct{}{},
 	}
 	if cfg.MaxDisk > 0 {
 		d, err := openDisk(cfg.Dir, cfg.MaxDisk)
@@ -159,10 +163,14 @@ func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content,
 		return ct, nil
 	}
 	ct, err := c.s.OpenAt(ctx, p, off)
-	if err == nil {
-		c.startFill(p, e)
+	if err != nil {
+		return ct, err
 	}
-	return ct, err
+	if off == 0 {
+		return c.copyFrom(ct, p, e), nil
+	}
+	c.startFill(p, e)
+	return ct, nil
 }
 
 // cached serves digest at off from memory or disk.
@@ -227,11 +235,21 @@ func (c *Store) version(digest string) string {
 	return digest
 }
 
-// startFill downloads e in the background unless it is too large or there is
-// nowhere to keep it, or the Store is closed. Concurrent calls for one
-// digest share one download.
+// inMemory reports whether e is small enough for the memory tier.
+func (c *Store) inMemory(e store.Entry) bool {
+	return c.mem != nil && e.Size <= memoryMax
+}
+
+// cacheable reports whether e is small enough to cache and some tier can
+// hold it.
+func (c *Store) cacheable(e store.Entry) bool {
+	return e.Size <= c.prefetchMax && (c.disk != nil || c.inMemory(e))
+}
+
+// startFill downloads e in the background unless it is not cacheable or the
+// Store is closed. Concurrent calls for one digest share one download.
 func (c *Store) startFill(p string, e store.Entry) {
-	if e.Size > c.prefetchMax || (c.disk == nil && (c.mem == nil || e.Size > memoryMax)) {
+	if !c.cacheable(e) {
 		return
 	}
 	c.mu.Lock()
@@ -271,29 +289,38 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
 	if ct.Size >= 0 && ct.Size != e.Size {
 		return fmt.Errorf("%w: size %d, listed %d", errDigestMismatch, ct.Size, e.Size)
 	}
-	// Recorded only once the bytes are verified: a version paired with the
-	// wrong digest would let a handle splice two versions of a file.
-	verified := func() {
-		if ct.Version != "" && ct.Version != e.Digest {
-			c.versions.Set(e.Digest, ct.Version)
-		}
+	if !c.inMemory(e) {
+		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1), func() { c.recordVersion(e.Digest, ct.Version) })
 	}
-	if c.mem == nil || e.Size > memoryMax {
-		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1), verified)
-	}
-	b, err := io.ReadAll(io.LimitReader(ct, memoryMax+1))
+	b, err := io.ReadAll(io.LimitReader(ct, e.Size+1))
 	if err != nil {
 		return err
 	}
-	if !matches(b, e.Digest) {
+	return c.storeBytes(e.Digest, b, ct.Version)
+}
+
+// storeBytes verifies b against digest and stores it in memory and, if
+// there is a disk tier, on disk. version is what the wrapped store reported
+// for b. The Store owns b afterwards. The memory tier must be enabled.
+func (c *Store) storeBytes(digest string, b []byte, version string) error {
+	if !matches(b, digest) {
 		return errDigestMismatch
 	}
-	verified()
-	c.mem.Set(e.Digest, b)
+	c.recordVersion(digest, version)
+	c.mem.Set(digest, b)
 	if c.disk != nil {
-		return c.disk.put(e.Digest, bytes.NewReader(b), nil)
+		return c.disk.put(digest, bytes.NewReader(b), nil)
 	}
 	return nil
+}
+
+// recordVersion remembers version as the wrapped store's version of digest.
+// Call it only once the bytes are verified: a version paired with the wrong
+// digest would let a handle splice two versions of a file.
+func (c *Store) recordVersion(digest, version string) {
+	if version != "" && version != digest {
+		c.versions.Set(digest, version)
+	}
 }
 
 // matches reports whether b hashes to digest.

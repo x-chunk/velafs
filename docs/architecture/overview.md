@@ -81,7 +81,8 @@ results per directory for half of `--cache-ttl` (at most 1024 directories).
 ### internal/store/contentcache
 
 A `Store` decorator that serves `OpenAt` from local copies of file content,
-keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
+keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md) and,
+for how it is filled, [ADR 0005](../decisions/0005-fill-cache-from-reader.md).
 
 - `OpenAt` stats the path, which the listing cache answers, to learn its
   digest. Content is immutable per digest, so a hit is never stale: whether a
@@ -92,14 +93,20 @@ keyed by `Entry.Digest`. See [ADR 0004](../decisions/0004-content-cache.md).
   opened blobs evicted first (by mtime, which a hit refreshes).
   The disk tier keeps a running total of blob sizes, scanned at startup,
   and rescans the directory only when a put takes it over the limit.
-- On a miss the read streams from the backend, and a file up to 64 MiB is
-  downloaded in full in the background. Concurrent misses on one digest share
-  one download (`cache/v2` single-flight), which also remembers completed
-  fills. At most four downloads run at once; a miss beyond that is not
-  filled, and a later open tries again. A download stops one byte past the
-  listed size, and bytes are stored only if their SHA-256 equals the digest,
-  so a file changed during the download is discarded and fetched again next
-  time.
+- On a miss the read streams from the backend. For a file up to 64 MiB opened
+  at offset 0, a `copier` around that stream copies what the reader consumes
+  and publishes it once the listed size has been read, so a full read makes
+  one request. One stream per digest copies; others only stream.
+- If that stream is closed early (a type check, a seek), or the miss is at
+  another offset, the file is downloaded in full in the background.
+  Concurrent downloads of one digest are shared (`cache/v2` single-flight),
+  which also remembers completed ones. At most four run at once; a miss
+  beyond that is not filled, and a later open tries again. A download stops
+  one byte past the listed size.
+- Copied and downloaded bytes are stored only if their SHA-256 equals the
+  digest, so a file that changed meanwhile is discarded and fetched again
+  next time. A stream at offset 0 whose size differs from the listing is not
+  cached at all.
 - A hit reports the version the backend gave when the bytes were filled:
   the digest itself where Vela serves the bytes, R2's or nginx's ETag
   otherwise (remembered in memory for a day). A handle may therefore reopen
@@ -236,4 +243,4 @@ current path and state.
 `cat /mnt/vela/docs/a.txt`: `open` creates a handle; each `read` streams from
 `Store.OpenAt("docs/a.txt", 0)`, opened on the first read. The content cache
 serves it from memory or disk if it holds the entry's digest; otherwise it
-streams from Vela and downloads the file in the background for next time.
+streams from Vela and keeps a copy of what `cat` read for next time.

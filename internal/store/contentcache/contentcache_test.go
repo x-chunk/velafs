@@ -108,8 +108,8 @@ func TestSecondOpenServedFromCache(t *testing.T) {
 	if got != "ello" || v != digestFor(t, c, "a") {
 		t.Fatalf("cached read = %q, version %q", got, v)
 	}
-	if n := b.opens.Load(); n != 2 {
-		t.Fatalf("backend opens = %d, want 2 (miss + fill)", n)
+	if n := b.opens.Load(); n != 1 {
+		t.Fatalf("backend opens = %d, want 1", n)
 	}
 }
 
@@ -326,7 +326,7 @@ func TestFillStopsAtListedSize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ct, err := c.OpenAt(context.Background(), "f", 0)
+		ct, err := c.OpenAt(context.Background(), "f", 1) // not 0, which copies instead
 		if err != nil {
 			t.Fatal(err)
 		}
