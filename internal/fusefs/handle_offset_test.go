@@ -23,11 +23,11 @@ type offsetStore struct {
 	hideVersionAtEOF bool
 }
 
-func (o *offsetStore) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+func (o *offsetStore) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	o.mu.Lock()
 	o.offs = append(o.offs, off)
 	o.mu.Unlock()
-	c, err := o.Store.OpenAt(ctx, p, off)
+	c, err := o.Store.OpenAt(ctx, p, off, n)
 	if o.hideVersion || (o.hideVersionAtEOF && off >= c.Size) {
 		c.Version = ""
 	}

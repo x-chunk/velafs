@@ -28,7 +28,7 @@ func TestMemStatList(t *testing.T) {
 	if e, _ := m.Stat(ctx, "docs/a.txt"); e.Digest != "sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4" {
 		t.Fatalf("Stat(docs/a.txt).Digest = %q, want sha256 of \"hi\"", e.Digest)
 	}
-	c, err := m.OpenAt(ctx, "docs/a.txt", 0)
+	c, err := m.OpenAt(ctx, "docs/a.txt", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestMemOpenAt(t *testing.T) {
 		off  int64
 		want string
 	}{{0, "hello"}, {2, "llo"}, {5, ""}, {9, ""}} {
-		c, err := m.OpenAt(ctx, "f", tt.off)
+		c, err := m.OpenAt(ctx, "f", tt.off, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,12 +73,26 @@ func TestMemOpenAt(t *testing.T) {
 		}
 	}
 
-	c1, _ := m.OpenAt(ctx, "f", 0)
+	c1, _ := m.OpenAt(ctx, "f", 0, 0)
 	c1.Close()
 	m.File("f", "hey")
-	c2, _ := m.OpenAt(ctx, "f", 0)
+	c2, _ := m.OpenAt(ctx, "f", 0, 0)
 	c2.Close()
 	if c1.Version == "" || c1.SameVersion(c2) {
 		t.Fatalf("versions %q and %q: want non-empty and different after a rewrite", c1.Version, c2.Version)
+	}
+}
+
+// Mem ends a limited stream exactly after n bytes, so tests notice a reader
+// that expects more.
+func TestMemOpenAtLimited(t *testing.T) {
+	m := NewMem()
+	m.File("f", "hello")
+	c, err := m.OpenAt(context.Background(), "f", 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(c); string(b) != "el" || c.Size != 5 {
+		t.Fatalf("got %q, size %d; want el, 5", b, c.Size)
 	}
 }

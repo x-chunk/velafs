@@ -145,6 +145,6 @@ func (c *Store) Stat(ctx context.Context, p string) (store.Entry, error) {
 }
 
 // OpenAt implements store.Store. Content is never cached.
-func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
-	return c.s.OpenAt(ctx, p, off)
+func (c *Store) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
+	return c.s.OpenAt(ctx, p, off, n)
 }

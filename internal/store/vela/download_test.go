@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.xchunk.org/vela/api"
 
@@ -17,7 +18,7 @@ import (
 // readAll opens p at off and returns its content and metadata.
 func readAll(t *testing.T, s *Store, p string, off int64) (string, store.Content) {
 	t.Helper()
-	c, err := s.OpenAt(context.Background(), p, off)
+	c, err := s.OpenAt(context.Background(), p, off, 0)
 	if err != nil {
 		t.Fatalf("OpenAt(%q, %d): %v", p, off, err)
 	}
@@ -96,7 +97,7 @@ func TestDownloadRangeError(t *testing.T) {
 		writeErr(w, api.CodeNotFound)
 	})
 	s, _ := newTestStore(t, mux)
-	if _, err := s.OpenAt(context.Background(), "nope", 0); !errors.Is(err, store.ErrNotExist) {
+	if _, err := s.OpenAt(context.Background(), "nope", 0, 0); !errors.Is(err, store.ErrNotExist) {
 		t.Fatalf("OpenAt error = %v, want ErrNotExist", err)
 	}
 }
@@ -186,7 +187,7 @@ func TestTransportErrorHidesPresignedQuery(t *testing.T) {
 	r2 := httptest.NewServer(http.NotFoundHandler())
 	r2.Close() // refuses connections
 	s := redirectTo(t, r2.URL+"/obj?X-Amz-Signature=secret")
-	_, err := s.OpenAt(context.Background(), "a.txt", 0)
+	_, err := s.OpenAt(context.Background(), "a.txt", 0, 0)
 	if !errors.Is(err, store.ErrUnavailable) {
 		t.Fatalf("OpenAt error = %v, want ErrUnavailable", err)
 	}
@@ -204,9 +205,33 @@ func TestRedirectTargetErrorIsUnavailable(t *testing.T) {
 			io.WriteString(w, "<Error><Code>AccessDenied</Code></Error>")
 		}))
 		defer r2.Close()
-		_, err := redirectTo(t, r2.URL+"/obj").OpenAt(context.Background(), "a.txt", 0)
+		_, err := redirectTo(t, r2.URL+"/obj").OpenAt(context.Background(), "a.txt", 0, 0)
 		if !errors.Is(err, store.ErrUnavailable) {
 			t.Errorf("status %d: error = %v, want ErrUnavailable", status, err)
+		}
+	}
+}
+
+func TestDownloadRangeLimited(t *testing.T) {
+	for _, tc := range []struct {
+		off, n int64
+		want   string
+	}{{0, 3, "bytes=0-2"}, {2, 3, "bytes=2-4"}, {2, 0, "bytes=2-"}, {0, 0, ""}} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET "+api.RouteCont+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Header.Get("Range"); got != tc.want {
+				t.Errorf("off %d, n %d: Range = %q, want %q", tc.off, tc.n, got, tc.want)
+			}
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader("0123456789"))
+		})
+		s, _ := newTestStore(t, mux)
+		c, err := s.OpenAt(context.Background(), "a.txt", tc.off, tc.n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		if c.Size != 10 {
+			t.Errorf("off %d, n %d: Size = %d, want the file's 10", tc.off, tc.n, c.Size)
 		}
 	}
 }

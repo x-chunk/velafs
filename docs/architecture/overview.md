@@ -44,8 +44,9 @@ The boundary between the filesystem and the backend.
   - `Stat(ctx, path) (Entry, error)` returns one entry;
   - `List(ctx, dir) ([]Entry, error)` returns the immediate children of a
     directory, including subdirectories;
-  - `OpenAt(ctx, path, off) (Content, error)` opens a file's content at byte
-    `off`. `Content` is the stream plus the version it serves, an opaque
+  - `OpenAt(ctx, path, off, n) (Content, error)` opens a file's content at byte
+    `off`; `n` limits how many bytes are needed, 0 meaning the rest of the
+    file. `Content` is the stream plus the version it serves, an opaque
     token such as an HTTP `ETag` (`""` when unknown), and the file's total
     size.
   - `Entry.Digest` identifies a file's content (`"sha256:<hex>"` from Vela,
@@ -141,7 +142,7 @@ The `Store` implementation over `go.xchunk.org/vela/client`, Vela v0.11.0.
 - Expired objects are shown: the authenticated API still serves them.
 - `OpenAt` does not use `vela/client`, which has no ranged download in
   v0.11. One function, `downloadRange`, sends `GET` to the content route with
-  `Range: bytes=off-`, the API key and the user agent; it reports the raw
+  `Range: bytes=off-` (with an end if limited), the API key and the user agent; it reports the raw
   `ETag` as the version and the total size from `Content-Range`. It handles a
   server that ignores `Range` (200: discard `off` bytes) and an offset past
   the end (416: empty stream). Its HTTP client strips `Authorization` and

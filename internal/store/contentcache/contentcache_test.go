@@ -35,9 +35,9 @@ func (b *backend) Stat(ctx context.Context, p string) (store.Entry, error) {
 	return e, err
 }
 
-func (b *backend) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+func (b *backend) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	b.opens.Add(1)
-	c, err := b.Store.OpenAt(ctx, p, off)
+	c, err := b.Store.OpenAt(ctx, p, off, n)
 	if err == nil && b.version != "" {
 		c.Version = b.version
 	}
@@ -78,7 +78,7 @@ func newTestCache(t *testing.T, files map[string]string) (*Store, *backend) {
 // read opens p at off through c and returns its content and version.
 func read(t *testing.T, c *Store, p string, off int64) (string, string) {
 	t.Helper()
-	ct, err := c.OpenAt(context.Background(), p, off)
+	ct, err := c.OpenAt(context.Background(), p, off, 0)
 	if err != nil {
 		t.Fatalf("OpenAt(%q, %d): %v", p, off, err)
 	}
@@ -120,7 +120,7 @@ func TestConcurrentMissesFillOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ct, err := c.OpenAt(context.Background(), "a", 0)
+			ct, err := c.OpenAt(context.Background(), "a", 0, 0)
 			if err != nil {
 				t.Error(err)
 				return
@@ -225,7 +225,7 @@ func TestUnwritableDirFallsBack(t *testing.T) {
 func TestCloseCancelsFills(t *testing.T) {
 	c, b := newTestCache(t, map[string]string{"a": "hello"})
 	b.gate = make(chan struct{}) // never closed: the fill blocks until canceled
-	ct, err := c.OpenAt(context.Background(), "a", 0)
+	ct, err := c.OpenAt(context.Background(), "a", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestFillsAreBounded(t *testing.T) {
 	c, b := newTestCache(t, files)
 	b.gate = make(chan struct{})
 	for p := range files {
-		ct, err := c.OpenAt(context.Background(), p, 0)
+		ct, err := c.OpenAt(context.Background(), p, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,7 +303,7 @@ func (s *sizeLiar) Stat(ctx context.Context, p string) (store.Entry, error) {
 	return store.Entry{Name: p, Kind: store.KindFile, Size: 10, Digest: digestOf("0123456789")}, nil
 }
 
-func (s *sizeLiar) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+func (s *sizeLiar) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	return store.Content{ReadCloser: io.NopCloser(countingZeros{&s.read}), Version: "v", Size: s.size}, nil
 }
 
@@ -319,7 +319,7 @@ func TestFillStopsAtListedSize(t *testing.T) {
 	for _, size := range []int64{-1, 1 << 40} {
 		s := &sizeLiar{size: size}
 		c := New(s, Config{Dir: t.TempDir(), MaxDisk: 1 << 30})
-		ct, err := c.OpenAt(context.Background(), "f", 1) // not 0, which copies instead
+		ct, err := c.OpenAt(context.Background(), "f", 1, 0) // not 0, which copies instead
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -400,8 +400,8 @@ type slowStream struct {
 	pause time.Duration
 }
 
-func (s slowStream) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
-	c, err := s.Store.OpenAt(ctx, p, off)
+func (s slowStream) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
+	c, err := s.Store.OpenAt(ctx, p, off, n)
 	r := c.ReadCloser
 	c.ReadCloser = io.NopCloser(readerFunc(func(p []byte) (int, error) {
 		select {

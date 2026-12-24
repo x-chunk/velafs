@@ -18,9 +18,9 @@ type countingStore struct {
 	opens atomic.Int32
 }
 
-func (c *countingStore) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+func (c *countingStore) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	c.opens.Add(1)
-	return c.Store.OpenAt(ctx, p, off)
+	return c.Store.OpenAt(ctx, p, off, n)
 }
 
 func TestSequentialReadOpensStreamOnce(t *testing.T) {

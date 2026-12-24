@@ -85,7 +85,11 @@ type Store interface {
 	List(ctx context.Context, dir string) ([]Entry, error)
 	// OpenAt opens the content of the file at path starting at byte off.
 	// An off at or past the end gives an empty stream.
-	OpenAt(ctx context.Context, path string, off int64) (Content, error)
+	//
+	// n is how many bytes the caller needs, or 0 for the rest of the file.
+	// The stream may end after n bytes even if the file goes on, and may
+	// also hold more, so a caller that wants to read further opens again.
+	OpenAt(ctx context.Context, path string, off, n int64) (Content, error)
 }
 
 // Sentinel errors returned (wrapped) by Store implementations.

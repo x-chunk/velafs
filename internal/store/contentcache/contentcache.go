@@ -169,15 +169,15 @@ func (c *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 // version the wrapped store reported when the bytes were filled, which is
 // the entry's Digest on deployments that serve Vela's own ETag, so a handle
 // may switch between cache and backend across reopens.
-func (c *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+func (c *Store) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
 	e, err := c.s.Stat(ctx, p)
 	if err != nil || e.Kind != store.KindFile || e.Digest == "" {
-		return c.s.OpenAt(ctx, p, off)
+		return c.s.OpenAt(ctx, p, off, n)
 	}
 	if ct, ok := c.cached(e.Digest, off); ok {
 		return ct, nil
 	}
-	ct, err := c.s.OpenAt(ctx, p, off)
+	ct, err := c.s.OpenAt(ctx, p, off, n)
 	if err != nil {
 		return ct, err
 	}
@@ -318,7 +318,7 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) (err error) {
 			err = errStalled // rather than the canceled read it caused
 		}
 	}()
-	ct, err := c.s.OpenAt(ctx, p, 0)
+	ct, err := c.s.OpenAt(ctx, p, 0, 0)
 	if err != nil {
 		return err
 	}

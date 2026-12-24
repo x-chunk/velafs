@@ -160,7 +160,7 @@ func (h *handle) open(off int64) syscall.Errno {
 	h.cancel = cancel
 	h.cmu.Unlock()
 
-	c, err := h.s.OpenAt(ctx, h.path, off)
+	c, err := h.s.OpenAt(ctx, h.path, off, 0)
 	if err != nil {
 		return toErrno(err)
 	}

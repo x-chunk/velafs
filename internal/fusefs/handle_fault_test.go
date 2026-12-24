@@ -28,7 +28,7 @@ func (f *faultStore) List(context.Context, string) ([]store.Entry, error) {
 	return []store.Entry{{Path: "f", Name: "f", Kind: store.KindFile, Size: f.size}}, nil
 }
 
-func (f *faultStore) OpenAt(ctx context.Context, _ string, off int64) (store.Content, error) {
+func (f *faultStore) OpenAt(ctx context.Context, _ string, off, n int64) (store.Content, error) {
 	f.opens.Add(1)
 	r := f.newStream(ctx)
 	if off > 0 {

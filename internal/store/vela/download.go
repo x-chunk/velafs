@@ -14,7 +14,8 @@ import (
 	"go.xchunk.org/vela/api"
 )
 
-// downloadRange fetches the content of p from byte off with a Range request
+// downloadRange fetches n bytes of the content of p from byte off, or the
+// rest of the file if n is 0, with a Range request
 // to the Vela content route. It returns the body, the ETag (see normalizeETag), and the
 // total size of the file (-1 if unknown).
 //
@@ -23,9 +24,10 @@ import (
 // should move into vela/client when velafs lands in mainline Vela; nothing
 // else in velafs builds content requests.
 //
-// A server that ignores Range (200) is handled by discarding off bytes. An
+// A server that ignores Range (200) is handled by discarding off bytes; the
+// stream then goes on past n. An
 // off at or past the end (416) gives an empty body and no error.
-func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.ReadCloser, string, int64, error) {
+func (s *Store) downloadRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		s.base+api.RouteCont+"/"+api.EscapePath(strings.TrimLeft(p, "/")), nil)
 	if err != nil {
@@ -38,7 +40,10 @@ func (s *Store) downloadRange(ctx context.Context, p string, off int64) (io.Read
 	// Range reopen, which is never gzipped, would not match the first
 	// version. Byte offsets also only make sense in the identity encoding.
 	req.Header.Set("Accept-Encoding", "identity")
-	if off > 0 {
+	switch {
+	case n > 0:
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
+	case off > 0:
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 	}
 	res, err := s.hc.Do(req)

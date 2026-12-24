@@ -182,7 +182,7 @@ func TestOpenReportsVersion(t *testing.T) {
 	})
 	s, _ := newTestStore(t, mux)
 
-	c, err := s.OpenAt(context.Background(), "docs/a.txt", 0)
+	c, err := s.OpenAt(context.Background(), "docs/a.txt", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestOpenMissing(t *testing.T) {
 		writeErr(w, api.CodeNotFound)
 	})
 	s, _ := newTestStore(t, mux)
-	if _, err := s.OpenAt(context.Background(), "nope", 0); !errors.Is(err, store.ErrNotExist) {
+	if _, err := s.OpenAt(context.Background(), "nope", 0, 0); !errors.Is(err, store.ErrNotExist) {
 		t.Fatalf("Open error = %v, want ErrNotExist", err)
 	}
 }

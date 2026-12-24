@@ -19,7 +19,7 @@ var tiers = map[string]string{"memory": "0123456789", "disk": strings.Repeat("d"
 // open opens p at off through c.
 func open(t *testing.T, c *Store, p string, off int64) store.Content {
 	t.Helper()
-	ct, err := c.OpenAt(context.Background(), p, off)
+	ct, err := c.OpenAt(context.Background(), p, off, 0)
 	if err != nil {
 		t.Fatalf("OpenAt(%q, %d): %v", p, off, err)
 	}

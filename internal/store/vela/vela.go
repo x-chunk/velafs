@@ -149,8 +149,8 @@ func (s *Store) List(ctx context.Context, dir string) ([]store.Entry, error) {
 // OpenAt implements store.Store. Version is "sha256:<hex>", equal to the
 // entry's Digest, when Vela serves the bytes (its ETag is the content
 // SHA-256); after a redirect it is the raw ETag of whatever serves them.
-func (s *Store) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
-	body, etag, size, err := s.downloadRange(ctx, p, off)
+func (s *Store) OpenAt(ctx context.Context, p string, off, n int64) (store.Content, error) {
+	body, etag, size, err := s.downloadRange(ctx, p, off, n)
 	if err != nil {
 		return store.Content{}, mapErr(err)
 	}
