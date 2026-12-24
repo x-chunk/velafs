@@ -41,6 +41,10 @@ const (
 	// maxFills bounds the background downloads in flight. A miss beyond it
 	// is not filled; a later open of the file tries again.
 	maxFills = 4
+	// stallTimeout is how long a background download may go without receiving
+	// a byte. It exceeds the HTTP client's own timeouts for connecting and
+	// for response headers, which give clearer errors.
+	stallTimeout = time.Minute
 	// versionTTL and versionEntries bound how long and how many backend
 	// versions are remembered; see Store.versions.
 	versionTTL     = 24 * time.Hour
@@ -49,6 +53,9 @@ const (
 
 // errBusy reports a fill skipped because maxFills are in flight.
 var errBusy = errors.New("too many fills in flight")
+
+// errStalled reports a fill aborted after stallTimeout without progress.
+var errStalled = errors.New("download stalled")
 
 // Config configures a Store.
 type Config struct {
@@ -87,7 +94,9 @@ type Store struct {
 	versions *cachev2.Cache[string, string]
 	slots    chan struct{} // one token per fill in flight
 
-	prefetchMax int64 // a field so tests can lower it
+	// Fields so tests can lower them.
+	prefetchMax  int64
+	stallTimeout time.Duration
 
 	ctx    context.Context // parent of every fill; canceled by Close
 	cancel context.CancelFunc
@@ -103,11 +112,12 @@ type Store struct {
 // works without it.
 func New(s store.Store, cfg Config) *Store {
 	c := &Store{
-		s:           s,
-		prefetchMax: prefetchMax,
-		versions:    cachev2.New[string, string](versionTTL, cachev2.WithMaxEntries(versionEntries)),
-		slots:       make(chan struct{}, maxFills),
-		copying:     map[string]struct{}{},
+		s:            s,
+		prefetchMax:  prefetchMax,
+		stallTimeout: stallTimeout,
+		versions:     cachev2.New[string, string](versionTTL, cachev2.WithMaxEntries(versionEntries)),
+		slots:        make(chan struct{}, maxFills),
+		copying:      map[string]struct{}{},
 	}
 	if cfg.MaxDisk > 0 {
 		d, err := openDisk(cfg.Dir, cfg.MaxDisk)
@@ -280,7 +290,17 @@ func (c *Store) startFill(p string, e store.Entry) {
 // fill downloads p in full and stores it under e.Digest. Bytes that do not
 // match the digest, because p changed meanwhile, are discarded; reading
 // stops one byte past e.Size, so a file that grew costs no more than that.
-func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
+// A download that receives nothing for stallTimeout fails with errStalled.
+func (c *Store) fill(ctx context.Context, p string, e store.Entry) (err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stall := time.AfterFunc(c.stallTimeout, func() { cancel(errStalled) })
+	defer stall.Stop()
+	defer func() {
+		if err != nil && context.Cause(ctx) == errStalled {
+			err = errStalled // rather than the canceled read it caused
+		}
+	}()
 	ct, err := c.s.OpenAt(ctx, p, 0)
 	if err != nil {
 		return err
@@ -289,14 +309,31 @@ func (c *Store) fill(ctx context.Context, p string, e store.Entry) error {
 	if ct.Size >= 0 && ct.Size != e.Size {
 		return fmt.Errorf("%w: size %d, listed %d", errDigestMismatch, ct.Size, e.Size)
 	}
+	body := io.LimitReader(&progressReader{r: ct, timer: stall, d: c.stallTimeout}, e.Size+1)
 	if !c.inMemory(e) {
-		return c.disk.put(e.Digest, io.LimitReader(ct, e.Size+1), func() { c.recordVersion(e.Digest, ct.Version) })
+		return c.disk.put(e.Digest, body, func() { c.recordVersion(e.Digest, ct.Version) })
 	}
-	b, err := io.ReadAll(io.LimitReader(ct, e.Size+1))
+	b, err := io.ReadAll(body)
 	if err != nil {
 		return err
 	}
 	return c.storeBytes(e.Digest, b, ct.Version)
+}
+
+// progressReader restarts timer for another d whenever r returns bytes.
+type progressReader struct {
+	r     io.Reader
+	timer *time.Timer
+	d     time.Duration
+}
+
+// Read implements io.Reader.
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.timer.Reset(p.d)
+	}
+	return n, err
 }
 
 // storeBytes verifies b against digest and stores it in memory and, if

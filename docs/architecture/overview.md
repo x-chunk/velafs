@@ -102,7 +102,8 @@ for how it is filled, [ADR 0005](../decisions/0005-fill-cache-from-reader.md).
   Concurrent downloads of one digest are shared (`cache/v2` single-flight),
   which also remembers completed ones. At most four run at once; a miss
   beyond that is not filled, and a later open tries again. A download stops
-  one byte past the listed size.
+  one byte past the listed size, and is aborted after a minute without
+  receiving a byte, so a stalled server cannot hold a slot.
 - Copied and downloaded bytes are stored only if their SHA-256 equals the
   digest, so a file that changed meanwhile is discarded and fetched again
   next time. A stream at offset 0 whose size differs from the listing is not

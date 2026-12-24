@@ -373,3 +373,59 @@ func TestFillRacingClose(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+// A server that stops sending must not hold a fill slot forever.
+func TestStalledFillIsAborted(t *testing.T) {
+	c, b := newTestCache(t, map[string]string{"a": "hello"})
+	c.stallTimeout = 20 * time.Millisecond
+	b.gate = make(chan struct{}) // never closed: the fill gets no bytes
+	open(t, c, "a", 1).Close()
+	done := make(chan struct{})
+	go func() { c.waitFills(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled fill was not aborted")
+	}
+	if len(c.slots) != 0 {
+		t.Fatal("the aborted fill kept its slot")
+	}
+}
+
+// slowStream sends one byte per read, pausing before each.
+type slowStream struct {
+	store.Store
+	pause time.Duration
+}
+
+func (s slowStream) OpenAt(ctx context.Context, p string, off int64) (store.Content, error) {
+	c, err := s.Store.OpenAt(ctx, p, off)
+	r := c.ReadCloser
+	c.ReadCloser = io.NopCloser(readerFunc(func(p []byte) (int, error) {
+		select {
+		case <-time.After(s.pause):
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+		return r.Read(p[:min(1, len(p))])
+	}))
+	return c, err
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// Only a lack of progress aborts a fill, not its total duration.
+func TestSlowFillCompletes(t *testing.T) {
+	m := storetest.NewMem()
+	m.File("a", "0123456789")
+	c := New(slowStream{m, 50 * time.Millisecond}, Config{Dir: t.TempDir(), MaxDisk: 1 << 20, MemoryTTL: time.Minute})
+	defer c.Close()
+	c.stallTimeout = 300 * time.Millisecond // less than the ten reads take
+	open(t, c, "a", 1).Close()
+	c.waitFills()
+	if _, ok := c.mem.Get(digestOf("0123456789")); !ok {
+		t.Fatal("a slow but steady fill was aborted")
+	}
+}
